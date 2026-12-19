@@ -3,9 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v15",
+  settings: "biboo_ai_settings_v16",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v15"
+  appearance: "biboo_ai_appearance_v16",
+  savedOutfits: "biboo_saved_outfits_v16"
 };
 
 const DEFAULT_SETTINGS = {
@@ -22,9 +23,9 @@ const DEFAULT_APPEARANCE = {
   hairLift: 0.0,
   hairBack: 0.08,
   hairSide: 0.0,
-  physicsEnabled: true,
-  physicsBounce: 0.85,
-  physicsWind: 0.25,
+  physicsEnabled: false,
+  physicsBounce: 0.0,
+  physicsWind: 0.0,
   outfitTint: "#ffffff",
   parts: {},
   bgBlur: 0,
@@ -55,7 +56,8 @@ const state = {
   isSpeaking: false,
   lastSpokenText: "",
   lastMood: "calm",
-  customOutfits: []
+  customOutfits: [],
+  savedOutfits: load(KEYS.savedOutfits, [])
 };
 
 const $ = (id) => document.getElementById(id);
@@ -147,30 +149,17 @@ async function speak(text, mood = "calm") {
     const audio = new Audio(activeUrl);
     activeAudio = audio;
 
-    try {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === "suspended") await audioCtx.resume();
-      const src = audioCtx.createMediaElementSource(audio);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      src.connect(analyser);
-      analyser.connect(audioCtx.destination);
-      const bins = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        if (!activeAudio || activeAudio.paused || activeAudio.ended) {
-          stage.setSpeakingEnergy(0);
-          return;
-        }
-        analyser.getByteFrequencyData(bins);
-        let sum = 0;
-        for (let i = 2; i < 36; i++) sum += bins[i];
-        stage.setSpeakingEnergy(Math.min(1, (sum / (34 * 255)) * 2.6));
-        analyserRaf = requestAnimationFrame(tick);
-      };
-      audio.addEventListener("play", () => { analyserRaf = requestAnimationFrame(tick); });
-    } catch {
-      stage.setSpeakingEnergy(0.7);
-    }
+    // Direct HTML5 Audio playback avoids Web Audio micro-stutters/pauses on tablet Chrome
+    const tick = () => {
+      if (!activeAudio || activeAudio.paused || activeAudio.ended) {
+        stage.setSpeakingEnergy(0);
+        return;
+      }
+      const pulse = 0.48 + 0.35 * Math.abs(Math.sin(performance.now() * 0.011));
+      stage.setSpeakingEnergy(pulse);
+      analyserRaf = requestAnimationFrame(tick);
+    };
+    audio.addEventListener("play", () => { analyserRaf = requestAnimationFrame(tick); });
 
     // Gentle gestures ONLY while actively talking
     talkTimer = setInterval(() => {
@@ -193,6 +182,8 @@ let recognition = null;
 let micAllowed = false;
 let restartTimer = null;
 let lastFinalAt = 0;
+let interimSendTimer = null;
+let pendingTranscript = "";
 
 function setMicStatus(dotClass, msg, badgeOn = false) {
   $("micStatusDot").className = `status-dot ${dotClass}`;
@@ -239,6 +230,18 @@ async function enableRealTimeMic() {
   recognition.interimResults = true;
   recognition.lang = navigator.language || "en-US";
 
+  const flushPendingSpeech = (forcedText) => {
+    clearTimeout(interimSendTimer);
+    interimSendTimer = null;
+    const toSend = (forcedText ?? pendingTranscript).trim();
+    pendingTranscript = "";
+    if (!toSend || state.busy || toSend.length < 2) return;
+    const now = Date.now();
+    if (now - lastFinalAt < 750) return;
+    lastFinalAt = now;
+    sendMessage(toSend);
+  };
+
   recognition.onresult = (event) => {
     const res = event.results[event.results.length - 1];
     if (!res || !res[0]) return;
@@ -248,9 +251,9 @@ async function enableRealTimeMic() {
     const lower = text.toLowerCase();
     const wordCount = text.split(/\s+/).filter(Boolean).length;
 
-    // Smart barge-in: if user clearly says "stop"/"wait" or speaks a full phrase while Kasey talks
+    // Smart barge-in if user clearly speaks over Kasey
     if (state.isSpeaking) {
-      if (/\b(stop|wait|hold on|quiet|kasey)\b/.test(lower) || (res.isFinal && wordCount >= 3)) {
+      if (/\b(stop|wait|hold on|quiet|kasey|hi|hey)\b/.test(lower) || wordCount >= 3) {
         stopAudio();
       } else {
         return;
@@ -259,15 +262,17 @@ async function enableRealTimeMic() {
 
     if (state.busy) return;
 
-    if (!res.isFinal) {
-      showCaption(`You: "${text}"`);
+    showCaption(`Heard: "${text}"`);
+
+    if (res.isFinal) {
+      flushPendingSpeech(text);
       return;
     }
 
-    const now = Date.now();
-    if (now - lastFinalAt < 900 || text.length < 2) return;
-    lastFinalAt = now;
-    sendMessage(text);
+    // Android Chrome often delays isFinal on short words like "hi" — send after 1.0s pause!
+    pendingTranscript = text;
+    clearTimeout(interimSendTimer);
+    interimSendTimer = setTimeout(() => flushPendingSpeech(), 1000);
   };
 
   recognition.onerror = (e) => {
@@ -737,8 +742,70 @@ $("memoryForm").onsubmit = (e) => {
   $("memoryInput").value = ""; renderMemories();
 };
 
+
+function renderSavedOutfits() {
+  const list = $("savedOutfitList");
+  list.innerHTML = "";
+  if (!state.savedOutfits.length) {
+    const empty = document.createElement("span");
+    empty.className = "helper-copy";
+    empty.textContent = "No saved looks yet. Adjust items below and tap Save.";
+    list.appendChild(empty);
+    return;
+  }
+  state.savedOutfits.forEach((look, i) => {
+    const chip = document.createElement("div");
+    chip.className = "saved-outfit-chip";
+    chip.textContent = look.name;
+    chip.onclick = () => {
+      state.appearance.parts = { ...(look.parts || {}) };
+      state.appearance.outfitTint = look.outfitTint || "#ffffff";
+      save(KEYS.appearance, state.appearance);
+      WARDROBE_ITEMS.forEach((item) => {
+        const show = state.appearance.parts[item.key] !== false;
+        stage.setPartVisible(item.key, show);
+      });
+      stage.setOutfitTint(state.appearance.outfitTint);
+      document.querySelectorAll("#outfitTintSwatches [data-tint]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tint === state.appearance.outfitTint);
+      });
+      $("wardrobeFeedback").textContent = `Loaded look: ${look.name}`;
+      renderWardrobe();
+    };
+    const del = document.createElement("button");
+    del.type = "button";
+    del.textContent = "×";
+    del.onclick = (e) => {
+      e.stopPropagation();
+      state.savedOutfits.splice(i, 1);
+      save(KEYS.savedOutfits, state.savedOutfits);
+      renderSavedOutfits();
+    };
+    chip.appendChild(del);
+    list.appendChild(chip);
+  });
+}
+
+$("saveOutfitBtn").onclick = () => {
+  const name = $("saveOutfitNameInput").value.trim() || `Look ${state.savedOutfits.length + 1}`;
+  state.savedOutfits.push({
+    name,
+    parts: { ...(state.appearance.parts || {}) },
+    outfitTint: state.appearance.outfitTint || "#ffffff"
+  });
+  save(KEYS.savedOutfits, state.savedOutfits);
+  $("saveOutfitNameInput").value = "";
+  $("wardrobeFeedback").textContent = `Saved "${name}".`;
+  renderSavedOutfits();
+};
+
+$("applyDefaultLookBtn").onclick = () => {
+  $("resetOutfitBtn").click();
+};
+
 applyBg();
 renderWardrobe();
+renderSavedOutfits();
 renderCustomOutfits();
 renderMessages();
 renderMemories();

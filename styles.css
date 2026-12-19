@@ -450,3 +450,12 @@ input[type="range"] { accent-color: #c084fc; width: 100%; }
   .stage-wrap { flex: 1; min-height: 55dvh; }
   .chat-panel { width: calc(100% - 20px); height: 34dvh; margin: 0 10px calc(10px + env(safe-area-inset-bottom)); }
 }
+
+/* Saved Outfits Library */
+.saved-outfits-box { display: flex; flex-direction: column; gap: 8px; padding: 11px; border-radius: 14px; background: rgba(255,255,255,0.04); border: 1px solid var(--border); }
+.save-outfit-row { display: flex; gap: 6px; }
+.save-outfit-row input { flex: 1; min-width: 0; background: rgba(0,0,0,0.34); border: 1px solid var(--border); border-radius: 10px; color: var(--text); font: inherit; font-size: 0.78rem; padding: 7px 9px; outline: none; }
+.saved-outfit-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.saved-outfit-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: rgba(168,85,247,0.18); border: 1px solid rgba(233,213,255,0.38); color: #fff; font-size: 0.74rem; cursor: pointer; }
+.saved-outfit-chip button { background: none; border: 0; color: var(--muted); font-size: 0.85rem; cursor: pointer; padding: 0; line-height: 1; }
+.saved-outfit-chip button:hover { color: var(--danger); }

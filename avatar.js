@@ -48,7 +48,7 @@ export class VTuberStage {
 
     this.animator = new AnimationController();
     this.physics = new HairAndBodyPhysics({
-      enabled: opts.physicsEnabled !== false,
+      enabled: Boolean(opts.physicsEnabled),
       stiffness: Number(opts.physicsStiffness ?? 16),
       damping: Number(opts.physicsDamping ?? 5.5),
       wind: Number(opts.physicsWind ?? 0.25),

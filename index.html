@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Kasey v15 — 3D VTuber AI</title>
+  <title>Kasey v16 — 3D VTuber AI</title>
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -44,7 +44,7 @@
         <div class="identity-pill glass">
           <span class="status-dot" id="statusDot"></span>
           <span class="brand-name" id="aiTitle">Kasey</span>
-          <span class="ver-tag">v15</span>
+          <span class="ver-tag">v16</span>
           <span class="mic-badge hidden" id="micAllowedBadge">Mic On</span>
         </div>
 
@@ -101,6 +101,18 @@
 
     <!-- TAB 1: CHANGING ROOM -->
     <div class="drawer-body tab-pane" id="tabRoom">
+      <div class="saved-outfits-box">
+        <div class="row-between">
+          <span class="section-mini-title">Saved Outfits</span>
+          <button type="button" class="mini-link" id="applyDefaultLookBtn">Default Look</button>
+        </div>
+        <div class="save-outfit-row">
+          <input type="text" id="saveOutfitNameInput" maxlength="24" placeholder="Name this look…" />
+          <button type="button" class="btn-primary" id="saveOutfitBtn">Save</button>
+        </div>
+        <div class="saved-outfit-list" id="savedOutfitList"></div>
+      </div>
+
       <div class="field">
         <div class="row-between">
           <span class="field-title">Outfit Items (Add / Remove)</span>
@@ -179,7 +191,7 @@
         <div class="section-mini-title">Hair Fit &amp; Physics</div>
         <label class="toggle-row">
           <span>Enable subtle hair sway</span>
-          <input type="checkbox" id="settingPhysicsEnabled" checked />
+          <input type="checkbox" id="settingPhysicsEnabled" />
         </label>
         <label class="slider-field">
           <div class="slider-top"><span>Back Clearance</span><strong id="hairBackVal">0.08</strong></div>
