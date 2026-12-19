@@ -47,6 +47,9 @@ export class VTuberStage {
     this.hairMeshes = [];
     this.vrm = null;
     this.vrmLib = null;
+    this.vrmAnimLib = null;
+    this.mixer = null;
+    this.activeCustomAction = null;
 
     this._initScene();
     this._buildParticles();
@@ -328,6 +331,57 @@ export class VTuberStage {
     this.animator.trigger(gestureId, durationSec);
   }
 
+  stopCustomAnimation() {
+    if (this.activeCustomAction) {
+      this.activeCustomAction.stop();
+      this.activeCustomAction = null;
+    }
+  }
+
+  async playCustomAnimation(urlOrFile, label = "animation") {
+    const isFile = urlOrFile instanceof File;
+    const fileName = isFile ? urlOrFile.name : label;
+    const url = isFile ? URL.createObjectURL(urlOrFile) : urlOrFile;
+    const isVrma = /\.vrma$/i.test(fileName);
+
+    try {
+      if (isVrma) {
+        if (!this.vrm) {
+          throw new Error("Load a rigged .VRM avatar first to play .VRMA bone animations (static .GLB meshes don't have a skeleton).");
+        }
+        this.vrmAnimLib =
+          this.vrmAnimLib ||
+          (await import("https://cdn.jsdelivr.net/npm/@pixiv/three-vrm-animation@3/lib/three-vrm-animation.module.min.js"));
+        const loader = new GLTFLoader();
+        loader.register((parser) => new this.vrmAnimLib.VRMAnimationLoaderPlugin(parser));
+        const gltf = await loader.loadAsync(url);
+        const vrmAnim = gltf.userData.vrmAnimations?.[0];
+        if (!vrmAnim) throw new Error("No valid VRM animation track found inside this .vrma file.");
+
+        const clip = this.vrmAnimLib.createVRMAnimationClip(vrmAnim, this.vrm);
+        this.mixer = this.mixer || new THREE.AnimationMixer(this.vrm.scene);
+        this.stopCustomAnimation();
+        this.activeCustomAction = this.mixer.clipAction(clip);
+        this.activeCustomAction.reset().fadeIn(0.25).play();
+        return { ok: true, label: fileName };
+      } else {
+        const loader = new GLTFLoader();
+        const gltf = await loader.loadAsync(url);
+        const clip = gltf.animations?.[0];
+        if (!clip) throw new Error("No animation clip found inside this .glb file.");
+        const target = this.vrm ? this.vrm.scene : this.modelGroup;
+        if (!target) throw new Error("No model loaded.");
+        this.mixer = new THREE.AnimationMixer(target);
+        this.stopCustomAnimation();
+        this.activeCustomAction = this.mixer.clipAction(clip);
+        this.activeCustomAction.reset().fadeIn(0.25).play();
+        return { ok: true, label: fileName };
+      }
+    } finally {
+      if (isFile) URL.revokeObjectURL(url);
+    }
+  }
+
   setSpeakingEnergy(level) {
     this.speakingEnergy = Math.max(0, Math.min(1, level));
   }
@@ -412,6 +466,7 @@ export class VTuberStage {
       this.vrm.update(dt);
     }
 
+    if (this.mixer) this.mixer.update(dt);
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }

@@ -156,6 +156,20 @@
         <div class="chip-grid" id="gestureGrid"></div>
       </div>
 
+      <div class="field vrm-box">
+        <span>Custom Animations Folder (<code>animations/</code>)</span>
+        <p class="helper-copy">
+          Drop <code>.vrma</code> files into <code>animations/</code> (listed in <code>manifest.json</code>) or upload one here to test on a rigged <code>.vrm</code> avatar.
+        </p>
+        <div class="chip-grid" id="customAnimList"></div>
+        <label class="file-btn">
+          Upload .VRMA / .GLB Animation
+          <input type="file" id="animUploadInput" accept=".vrma,.glb" hidden />
+        </label>
+        <button type="button" class="btn-secondary hidden" id="stopCustomAnimBtn">Stop custom animation</button>
+        <span class="helper-copy" id="customAnimStatus"></span>
+      </div>
+
       <div class="field info-box">
         <span>Current Model</span>
         <p class="helper-copy" id="modelStatusCopy">

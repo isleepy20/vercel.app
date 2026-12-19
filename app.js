@@ -625,3 +625,65 @@ if (gestureGrid) {
     gestureGrid.appendChild(btn);
   });
 }
+
+
+// Custom animations folder (animations/manifest.json) + direct .vrma/.glb upload
+const customAnimList = document.getElementById("customAnimList");
+const animUploadInput = document.getElementById("animUploadInput");
+const stopCustomAnimBtn = document.getElementById("stopCustomAnimBtn");
+const customAnimStatus = document.getElementById("customAnimStatus");
+
+async function loadCustomAnimManifest() {
+  if (!customAnimList) return;
+  try {
+    const res = await fetch("./animations/manifest.json");
+    if (!res.ok) return;
+    const data = await res.json();
+    const list = Array.isArray(data.animations) ? data.animations : [];
+    customAnimList.innerHTML = "";
+    list.forEach((item) => {
+      if (!item.file) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "style-chip";
+      btn.textContent = item.label || item.file;
+      btn.addEventListener("click", async () => {
+        try {
+          const r = await stage.playCustomAnimation(`./animations/${item.file}`, item.file);
+          customAnimStatus.textContent = `Playing: ${r.label}`;
+          stopCustomAnimBtn?.classList.remove("hidden");
+        } catch (err) {
+          customAnimStatus.textContent = err.message;
+        }
+      });
+      customAnimList.appendChild(btn);
+    });
+  } catch {
+    // Optional manifest
+  }
+}
+
+if (animUploadInput) {
+  animUploadInput.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    customAnimStatus.textContent = `Loading ${file.name}...`;
+    try {
+      const r = await stage.playCustomAnimation(file, file.name);
+      customAnimStatus.textContent = `Playing: ${r.label}`;
+      stopCustomAnimBtn?.classList.remove("hidden");
+    } catch (err) {
+      customAnimStatus.textContent = err.message;
+    }
+  });
+}
+
+if (stopCustomAnimBtn) {
+  stopCustomAnimBtn.addEventListener("click", () => {
+    stage.stopCustomAnimation();
+    stopCustomAnimBtn.classList.add("hidden");
+    customAnimStatus.textContent = "Returned to built-in animations.";
+  });
+}
+
+loadCustomAnimManifest();
