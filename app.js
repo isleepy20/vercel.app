@@ -25,7 +25,10 @@ const DEFAULT_SETTINGS = {
 const DEFAULT_APPEARANCE = {
   theme: "bijou",
   brightness: 1.15,
-  motionEnabled: true
+  motionEnabled: true,
+  hairLift: 0.08,
+  hairBack: 0.14,
+  hairSide: 0.06
 };
 
 const state = {
@@ -75,6 +78,12 @@ const el = {
   settingLight: document.getElementById("settingLight"),
   lightVal: document.getElementById("lightVal"),
   settingMotion: document.getElementById("settingMotion"),
+  settingHairLift: document.getElementById("settingHairLift"),
+  settingHairBack: document.getElementById("settingHairBack"),
+  settingHairSide: document.getElementById("settingHairSide"),
+  hairLiftVal: document.getElementById("hairLiftVal"),
+  hairBackVal: document.getElementById("hairBackVal"),
+  hairSideVal: document.getElementById("hairSideVal"),
   modelStatusCopy: document.getElementById("modelStatusCopy"),
   modelUploadInput: document.getElementById("modelUploadInput"),
   resetModelBtn: document.getElementById("resetModelBtn"),
@@ -264,6 +273,12 @@ function syncForms() {
   el.settingLight.value = state.appearance.brightness;
   el.lightVal.textContent = Number(state.appearance.brightness).toFixed(2);
   el.settingMotion.checked = state.appearance.motionEnabled !== false;
+  el.settingHairLift.value = state.appearance.hairLift ?? 0.08;
+  el.settingHairBack.value = state.appearance.hairBack ?? 0.14;
+  el.settingHairSide.value = state.appearance.hairSide ?? 0.06;
+  el.hairLiftVal.textContent = Number(el.settingHairLift.value).toFixed(2);
+  el.hairBackVal.textContent = Number(el.settingHairBack.value).toFixed(2);
+  el.hairSideVal.textContent = Number(el.settingHairSide.value).toFixed(2);
   el.settingTtsVoice.value = state.settings.ttsVoice || "Kore";
   el.settingVoiceStyle.value = state.settings.voiceStyle || "";
   el.settingUseStudioTts.checked = state.settings.useStudioTts !== false;
@@ -576,3 +591,18 @@ syncForms();
 renderMessages();
 renderMemories();
 checkStatus();
+
+
+[
+  ["settingHairLift", "hairLiftVal", "hairLift", "lift"],
+  ["settingHairBack", "hairBackVal", "hairBack", "back"],
+  ["settingHairSide", "hairSideVal", "hairSide", "side"]
+].forEach(([inpId, valId, storeKey, stageKey]) => {
+  el[inpId].addEventListener("input", () => {
+    const v = Number(el[inpId].value);
+    el[valId].textContent = v.toFixed(2);
+    state.appearance[storeKey] = v;
+    stage.setHairOffset({ [stageKey]: v });
+    saveJson(STORAGE_KEYS.appearance, state.appearance);
+  });
+});

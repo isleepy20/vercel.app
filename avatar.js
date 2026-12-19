@@ -11,6 +11,16 @@ const THEME_LIGHTING = {
   obsidian: { key: 0xf4f4f5, fill: 0x818cf8, rim: 0xd4d4d8, particle: 0xa1a1aa }
 };
 
+const MOOD_MOTION = {
+  calm:      { sway: 0.032, bob: 0.011, tilt: 0.010, speed: 1.0, talkBoost: 1.0 },
+  happy:     { sway: 0.068, bob: 0.024, tilt: 0.024, speed: 1.45, talkBoost: 1.35 },
+  playful:   { sway: 0.095, bob: 0.020, tilt: 0.034, speed: 1.65, talkBoost: 1.45 },
+  curious:   { sway: 0.045, bob: 0.014, tilt: 0.048, speed: 1.15, talkBoost: 1.15 },
+  thinking:  { sway: 0.025, bob: 0.008, tilt: 0.042, speed: 0.78, talkBoost: 0.9 },
+  surprised: { sway: 0.055, bob: 0.036, tilt: 0.028, speed: 1.85, talkBoost: 1.5 },
+  shy:       { sway: 0.028, bob: 0.010, tilt: 0.030, speed: 0.85, talkBoost: 0.85 }
+};
+
 export class VTuberStage {
   constructor(canvas, opts = {}) {
     this.canvas = canvas;
@@ -18,6 +28,11 @@ export class VTuberStage {
     this.theme = opts.theme || "bijou";
     this.brightness = Number(opts.brightness ?? 1.15);
     this.motionEnabled = opts.motionEnabled !== false;
+    this.hairOffset = {
+      lift: Number(opts.hairLift ?? 0.08),
+      back: Number(opts.hairBack ?? 0.14),
+      side: Number(opts.hairSide ?? 0.06)
+    };
 
     this.speakingEnergy = 0;
     this.smoothEnergy = 0;
@@ -27,6 +42,7 @@ export class VTuberStage {
     this.clock = new THREE.Clock();
 
     this.modelGroup = null;
+    this.hairMeshes = [];
     this.vrm = null;
     this.vrmLib = null;
 
@@ -82,7 +98,6 @@ export class VTuberStage {
     this.rimLight.position.set(0, 2.2, -2.5);
     this.scene.add(this.rimLight);
 
-    // Subtle reactive floor & halo rings
     const haloGeo = new THREE.TorusGeometry(0.95, 0.012, 12, 90);
     this.haloMat = new THREE.MeshBasicMaterial({
       color: 0xc9a7ff,
@@ -131,10 +146,22 @@ export class VTuberStage {
       this.scene.remove(this.modelGroup);
     }
     this.modelGroup = new THREE.Group();
+    this.hairMeshes = [];
 
-    // Ensure anime hair/cloth/outline materials render cleanly
     obj.traverse((child) => {
       if (child.isMesh) {
+        const name = child.name || "";
+        const isHair = /hair/i.test(name);
+        if (isHair) {
+          this.hairMeshes.push({
+            obj: child,
+            name,
+            basePos: child.position.clone()
+          });
+          // Slight renderOrder boost prevents z-fighting on overlapping hair/skull surfaces
+          child.renderOrder = 2;
+        }
+
         const mats = Array.isArray(child.material) ? child.material : [child.material];
         mats.forEach((m) => {
           if (!m) return;
@@ -142,6 +169,11 @@ export class VTuberStage {
             m.side = THREE.BackSide;
           } else {
             m.side = THREE.DoubleSide;
+          }
+          if (isHair) {
+            m.polygonOffset = true;
+            m.polygonOffsetFactor = -1.5;
+            m.polygonOffsetUnits = -2.0;
           }
           if (m.map) {
             m.map.colorSpace = THREE.SRGBColorSpace;
@@ -155,15 +187,12 @@ export class VTuberStage {
 
     const box = new THREE.Box3().setFromObject(obj);
     const size = new THREE.Vector3();
-    const center = new THREE.Vector3();
     box.getSize(size);
-    box.getCenter(center);
 
     const targetHeight = 1.75;
     const scale = size.y > 0.001 ? targetHeight / size.y : 1;
     obj.scale.setScalar(scale);
 
-    // Recompute bounds after scaling so feet rest at y = 0 and X/Z centered
     obj.updateMatrixWorld(true);
     const sBox = new THREE.Box3().setFromObject(obj);
     const sCenter = new THREE.Vector3();
@@ -174,7 +203,37 @@ export class VTuberStage {
 
     this.modelGroup.add(obj);
     this.scene.add(this.modelGroup);
+    this.applyHairOffsets();
     this.setCameraPreset("bust");
+  }
+
+  applyHairOffsets() {
+    // Nudge individual static GLB hair meshes upward/outward away from skull & torso
+    for (const item of this.hairMeshes) {
+      const { obj, name, basePos } = item;
+      let dx = 0;
+      let dy = this.hairOffset.lift;
+      let dz = 0;
+
+      if (/hairback/i.test(name)) {
+        dz = -this.hairOffset.back;
+      } else if (/hairbang|hairfront|hairmiddle/i.test(name)) {
+        dz = this.hairOffset.side * 0.45;
+      } else if (/hairside\.l/i.test(name)) {
+        dx = this.hairOffset.side;
+        dz = -this.hairOffset.back * 0.2;
+      } else if (/hairside\.r/i.test(name)) {
+        dx = -this.hairOffset.side;
+        dz = -this.hairOffset.back * 0.2;
+      }
+
+      obj.position.set(basePos.x + dx, basePos.y + dy, basePos.z + dz);
+    }
+  }
+
+  setHairOffset(partial) {
+    this.hairOffset = { ...this.hairOffset, ...partial };
+    this.applyHairOffsets();
   }
 
   async loadGLB(url, label = "model.glb") {
@@ -185,7 +244,7 @@ export class VTuberStage {
       const gltf = await loader.loadAsync(url);
       this._normalizeAndMount(gltf.scene);
       this.onLoadStatus({ loading: false, label, isVrm: false });
-    } catch (err) {
+    } catch {
       this.onLoadStatus({
         loading: false,
         error: `Could not load ${label}. Make sure models/KosekiBijou_SleepSuit_sk3fb.glb is uploaded to GitHub.`
@@ -201,7 +260,7 @@ export class VTuberStage {
       if (isVrm) {
         this.vrmLib =
           this.vrmLib ||
-          (await import("https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.2.0/lib/three-vrm.module.js"));
+          (await import("https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/three-vrm.module.js"));
         const loader = new GLTFLoader();
         loader.register((parser) => new this.vrmLib.VRMLoaderPlugin(parser));
         const gltf = await loader.loadAsync(url);
@@ -210,6 +269,7 @@ export class VTuberStage {
         this.vrmLib.VRMUtils.rotateVRM0(vrm);
         this.vrm = vrm;
         this._normalizeAndMount(vrm.scene);
+        this._relaxVrmPose(vrm);
         this.onLoadStatus({ loading: false, label: file.name, isVrm: true });
       } else {
         await this.loadGLB(url, file.name);
@@ -219,6 +279,18 @@ export class VTuberStage {
     } finally {
       URL.revokeObjectURL(url);
     }
+  }
+
+  _relaxVrmPose(vrm) {
+    if (!vrm?.humanoid) return;
+    const leftArm = vrm.humanoid.getNormalizedBoneNode("leftUpperArm");
+    const rightArm = vrm.humanoid.getNormalizedBoneNode("rightUpperArm");
+    const leftFore = vrm.humanoid.getNormalizedBoneNode("leftLowerArm");
+    const rightFore = vrm.humanoid.getNormalizedBoneNode("rightLowerArm");
+    if (leftArm) leftArm.rotation.z = -1.18;
+    if (rightArm) rightArm.rotation.z = 1.18;
+    if (leftFore) leftFore.rotation.z = -0.14;
+    if (rightFore) rightFore.rotation.z = 0.14;
   }
 
   resetToDefault() {
@@ -289,10 +361,11 @@ export class VTuberStage {
     requestAnimationFrame(() => this._animate());
     const dt = Math.min(this.clock.getDelta(), 0.05);
     const t = this.clock.elapsedTime;
+    const m = MOOD_MOTION[this.mood] || MOOD_MOTION.calm;
 
     this.smoothEnergy = THREE.MathUtils.lerp(this.smoothEnergy, this.speakingEnergy, Math.min(1, dt * 16));
 
-    // Reactive studio halo & floor pulse with real audio energy
+    // Reactive studio halo & floor pulse
     const haloScale = 1 + this.smoothEnergy * 0.14;
     this.halo.scale.setScalar(haloScale);
     this.haloMat.opacity = 0.28 + this.smoothEnergy * 0.55;
@@ -305,28 +378,55 @@ export class VTuberStage {
       this.particles.position.y = Math.sin(t * 0.5) * 0.08;
     }
 
-    // Gentle idle breathing + subtle speaking bounce on the model
+    // Mood-aware expressive choreography
     if (this.modelGroup && this.motionEnabled) {
-      const idleBob = Math.sin(t * 1.7) * 0.012;
-      const talkBounce = this.smoothEnergy * 0.032;
-      this.modelGroup.position.y = idleBob + talkBounce;
-      this.modelGroup.rotation.y = Math.sin(t * 0.55) * 0.045;
-      this.modelGroup.rotation.z = Math.sin(t * 0.9) * 0.012 + Math.sin(t * 8.5) * this.smoothEnergy * 0.016;
+      const talk = this.smoothEnergy * m.talkBoost;
+      const bob = Math.sin(t * 1.75 * m.speed) * m.bob + talk * 0.032;
+      const yaw = Math.sin(t * 0.55 * m.speed) * m.sway + Math.sin(t * 3.8) * talk * 0.04;
+      const tilt = Math.sin(t * 0.9 * m.speed) * m.tilt + Math.sin(t * 6.5) * talk * 0.02;
+
+      this.modelGroup.position.y = bob;
+      this.modelGroup.rotation.y = THREE.MathUtils.lerp(this.modelGroup.rotation.y, yaw, Math.min(1, dt * 5));
+      this.modelGroup.rotation.z = THREE.MathUtils.lerp(this.modelGroup.rotation.z, tilt, Math.min(1, dt * 5));
     }
 
-    // If user uploaded a rigged .VRM, drive real mouth & blink blendshapes
-    if (this.vrm && this.vrm.expressionManager) {
-      this.blinkTimer -= dt;
-      if (this.blinkTimer <= 0) {
-        this.blinkAmount = 1;
-        this.blinkTimer = 2.4 + Math.random() * 3.0;
+    // Full skeletal + mouth lip-sync + SpringBone hair collision when a rigged .VRM is loaded
+    if (this.vrm) {
+      if (this.vrm.humanoid && this.motionEnabled) {
+        const head = this.vrm.humanoid.getNormalizedBoneNode("head");
+        const spine = this.vrm.humanoid.getNormalizedBoneNode("spine");
+        const leftArm = this.vrm.humanoid.getNormalizedBoneNode("leftUpperArm");
+        const rightArm = this.vrm.humanoid.getNormalizedBoneNode("rightUpperArm");
+        if (head) {
+          head.rotation.x = Math.sin(t * 6.2) * this.smoothEnergy * 0.065;
+          head.rotation.y = Math.sin(t * 0.7 * m.speed) * m.sway * 1.8;
+          head.rotation.z = Math.sin(t * 0.9 * m.speed) * m.tilt * 1.8;
+        }
+        if (spine) {
+          spine.rotation.x = Math.sin(t * 1.6) * 0.018;
+        }
+        if (leftArm && rightArm) {
+          const gesture = this.smoothEnergy * 0.14;
+          leftArm.rotation.z = -1.18 + Math.sin(t * 2.4) * gesture;
+          rightArm.rotation.z = 1.18 - Math.sin(t * 2.4 + 0.6) * gesture;
+        }
       }
-      this.blinkAmount = Math.max(0, this.blinkAmount - dt * 7.5);
-      const em = this.vrm.expressionManager;
-      em.setValue("blink", this.blinkAmount);
-      em.setValue("aa", Math.min(1, this.smoothEnergy * 1.35));
-      em.setValue("happy", this.mood === "happy" || this.mood === "playful" ? 0.85 : 0);
-      em.setValue("surprised", this.mood === "surprised" ? 0.8 : 0);
+
+      if (this.vrm.expressionManager) {
+        this.blinkTimer -= dt;
+        if (this.blinkTimer <= 0) {
+          this.blinkAmount = 1;
+          this.blinkTimer = 2.4 + Math.random() * 3.0;
+        }
+        this.blinkAmount = Math.max(0, this.blinkAmount - dt * 7.5);
+        const em = this.vrm.expressionManager;
+        em.setValue("blink", this.blinkAmount);
+        em.setValue("aa", Math.min(1, this.smoothEnergy * 1.35));
+        em.setValue("oh", Math.min(0.65, this.smoothEnergy * 0.6 * Math.abs(Math.sin(t * 9.0))));
+        em.setValue("happy", this.mood === "happy" || this.mood === "playful" ? 0.85 : 0);
+        em.setValue("surprised", this.mood === "surprised" ? 0.8 : 0);
+        em.setValue("relaxed", this.mood === "calm" ? 0.5 : 0);
+      }
       this.vrm.update(dt);
     }
 
