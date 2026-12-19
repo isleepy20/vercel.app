@@ -1,11 +1,11 @@
 import { VTuberStage } from "./avatar.js";
-import { GESTURE_LIST, detectGestureFromText, gestureFromMood, pickTalkGesture } from "./animations.js";
+import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./animations.js";
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v13",
+  settings: "biboo_ai_settings_v14",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v13"
+  appearance: "biboo_ai_appearance_v14"
 };
 
 const DEFAULT_SETTINGS = {
@@ -66,7 +66,13 @@ const stage = new VTuberStage($("avatarCanvas"), {
     $("loaderOverlay").classList.toggle("hidden", !loading);
     if (text) $("loaderText").textContent = text;
     if (error) $("uploadStatus").textContent = error;
-    else if (label) $("uploadStatus").textContent = isVrm ? `Rigged VRM: ${label}` : `Loaded: ${label}`;
+    else if (label) {
+      $("uploadStatus").textContent = isVrm ? `Rigged VRM: ${label}` : `Loaded: ${label}`;
+      Object.entries(state.appearance.parts || {}).forEach(([k, v]) => {
+        if (v === false) stage.setPartVisible(k, false);
+      });
+      stage.setOutfitTint(state.appearance.outfitTint || "#ffffff");
+    }
   }
 });
 
@@ -414,12 +420,33 @@ function renderWardrobe() {
     const actions = document.createElement("div");
     actions.className = "wardrobe-actions";
     if (item.locked) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn-add";
-      btn.disabled = true;
-      btn.textContent = "Base Outfit";
-      actions.appendChild(btn);
+      const hasCustom = state.customOutfits.some((o) => o.visible);
+      const shirtHidden = (state.appearance.parts || {}).shirt === false && hasCustom;
+      st.textContent = shirtHidden ? "Replaced by custom" : "Wearing · Color below";
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "btn-add";
+      addBtn.textContent = "+ Add";
+      addBtn.disabled = !shirtHidden;
+      addBtn.onclick = () => {
+        state.appearance.parts = { ...(state.appearance.parts || {}), shirt: true };
+        stage.setPartVisible("shirt", true);
+        save(KEYS.appearance, state.appearance);
+        renderWardrobe();
+      };
+      const remBtn = document.createElement("button");
+      remBtn.type = "button";
+      remBtn.className = "btn-remove";
+      remBtn.textContent = hasCustom ? "Swap Off" : "Upload 1st";
+      remBtn.disabled = shirtHidden || !hasCustom;
+      remBtn.title = hasCustom ? "Hide base shirt under your custom outfit" : "Upload a custom outfit first to swap out the base shirt";
+      remBtn.onclick = () => {
+        state.appearance.parts = { ...(state.appearance.parts || {}), shirt: false };
+        stage.setPartVisible("shirt", false);
+        save(KEYS.appearance, state.appearance);
+        renderWardrobe();
+      };
+      actions.append(addBtn, remBtn);
     } else {
       const addBtn = document.createElement("button");
       addBtn.type = "button";
@@ -483,6 +510,11 @@ function renderCustomOutfits() {
     del.onclick = () => {
       stage.deleteCustomOutfit(o.id);
       state.customOutfits = state.customOutfits.filter((x) => x.id !== o.id);
+      if (!state.customOutfits.some((x) => x.visible)) {
+        state.appearance.parts = { ...(state.appearance.parts || {}), shirt: true };
+        stage.setPartVisible("shirt", true);
+        save(KEYS.appearance, state.appearance);
+      }
       renderCustomOutfits();
       renderWardrobe();
     };
@@ -509,6 +541,11 @@ function renderCustomOutfits() {
     remBtn.onclick = () => {
       o.visible = false;
       stage.setCustomOutfitVisible(o.id, false);
+      if (!state.customOutfits.some((x) => x.visible)) {
+        state.appearance.parts = { ...(state.appearance.parts || {}), shirt: true };
+        stage.setPartVisible("shirt", true);
+        save(KEYS.appearance, state.appearance);
+      }
       renderCustomOutfits();
       renderWardrobe();
     };
@@ -714,15 +751,12 @@ $("outfitUploadInput").onchange = async (e) => {
   }
 };
 
-// Animations grid
-GESTURE_LIST.forEach((g) => {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "style-chip";
-  b.textContent = g.label;
-  b.onclick = () => stage.playGesture(g.id, 2.8);
-  $("gestureGrid").appendChild(b);
-});
+// Autonomous AI animation: Kasey naturally picks expressive gestures on her own
+setInterval(() => {
+  if (state.isSpeaking || state.busy) return;
+  const idlePick = pickTalkGesture(state.lastMood || "calm");
+  if (idlePick) stage.playGesture(idlePick, 2.8);
+}, 7500);
 
 // Stage / Physics / Wallpaper
 $("settingPhysicsEnabled").checked = state.appearance.physicsEnabled !== false;

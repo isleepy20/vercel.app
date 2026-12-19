@@ -210,16 +210,45 @@ export class VTuberStage {
     this.clothMats = [];
     const physicsParts = [];
 
+    const addedPartSet = new Set();
+    const indexPart = (key, target) => {
+      if (!target) return;
+      const uid = `${key}:${target.uuid}`;
+      if (addedPartSet.has(uid)) return;
+      addedPartSet.add(uid);
+      this.partGroups[key].push(target);
+    };
+
+    const getSemanticName = (child) => {
+      const n = (child.name || "").trim();
+      const p = (child.parent && child.parent !== obj && child.parent.name ? child.parent.name : "").trim();
+      return `${p} ${n}`.toLowerCase();
+    };
+
+    // Index top-level glTF nodes too (multi-primitive meshes like Ao, Wings, Headphone become Groups)
+    obj.traverse((node) => {
+      const n = (node.name || "").toLowerCase();
+      if (/^wings($|_)/i.test(n)) indexPart("wings", node);
+      else if (/^headphone($|_)/i.test(n)) indexPart("headphones", node);
+      else if (/^bitmat($|_)/i.test(n)) indexPart("mask", node);
+      else if (/^dep_bong($|_)/i.test(n)) indexPart("shoes", node);
+      else if (/^tat($|_)/i.test(n)) indexPart("socks", node);
+      else if (/gem/i.test(n)) indexPart("gems", node);
+      else if (/vong/i.test(n)) indexPart("jewelry", node);
+      else if (/^ao($|_)/i.test(n)) indexPart("shirt", node);
+    });
+
     obj.traverse((child) => {
       if (child.isMesh) {
-        const name = child.name || "";
-        const isHair = /hair/i.test(name);
-        const isWing = /wing/i.test(name);
+        const sem = getSemanticName(child);
+        const parentName = (child.parent && child.parent !== obj && child.parent.name) ? child.parent.name : child.name;
+        const isHair = /hair/.test(sem);
+        const isWing = /wing/.test(sem);
 
         if (isHair || isWing) {
           physicsParts.push({
             obj: child,
-            name,
+            name: parentName || child.name || "",
             kind: isHair ? "hair" : "wing",
             basePos: child.position.clone(),
             baseRot: child.rotation.clone()
@@ -227,22 +256,14 @@ export class VTuberStage {
           if (isHair) child.renderOrder = 2;
         }
 
-        if (/^Wings$/i.test(name)) this.partGroups.wings.push(child);
-        else if (/^Headphone$/i.test(name)) this.partGroups.headphones.push(child);
-        else if (/^BitMat$/i.test(name)) this.partGroups.mask.push(child);
-        else if (/^Dep_bong$/i.test(name)) this.partGroups.shoes.push(child);
-        else if (/^Tat$/i.test(name)) this.partGroups.socks.push(child);
-        else if (/gem/i.test(name)) this.partGroups.gems.push(child);
-        else if (/vong/i.test(name)) this.partGroups.jewelry.push(child);
-        else if (/^Ao$/i.test(name)) this.partGroups.shirt.push(child);
-
         if (Array.isArray(child.material)) {
           child.material = child.material.map((m) => this._fixMaterial(m, isHair));
         } else {
           child.material = this._fixMaterial(child.material, isHair);
         }
 
-        if (/^Ao$/i.test(name)) {
+        // Match Sleep Shirt (Ao) whether single mesh or split into Ao_1 / Ao_2 under Group "Ao"
+        if (/\bao\b|^ao($|_)/.test(sem) || /^ao($|_)/i.test(parentName || "")) {
           const mats = Array.isArray(child.material) ? child.material : [child.material];
           mats.forEach((m) => { if (m && m.color && m.visible) this.clothMats.push(m); });
         }
@@ -472,16 +493,27 @@ export class VTuberStage {
   }
 
   setPartVisible(groupKey, isVisible) {
-    // Keep the shirt mesh on (safety boundary); allow swapping its color/style
-    if (groupKey === "shirt") return;
+    // Keep the base shirt on unless a custom outfit is actively replacing it
+    if (groupKey === "shirt" && !isVisible) {
+      const hasCustomWorn = Array.from(this.customOutfits.values()).some((o) => o.visible);
+      if (!hasCustomWorn) return;
+    }
     const arr = this.partGroups[groupKey] || [];
-    arr.forEach((mesh) => { mesh.visible = Boolean(isVisible); });
+    arr.forEach((node) => {
+      node.visible = Boolean(isVisible);
+      node.traverse((c) => { if (c.isMesh) c.visible = Boolean(isVisible); });
+    });
+  }
+
+  hasCustomOutfitWorn() {
+    return Array.from(this.customOutfits.values()).some((o) => o.visible);
   }
 
   setOutfitTint(hexColor) {
     const b = THREE.MathUtils.clamp(this.brightness, 0.55, 1.35);
     const col = new THREE.Color(hexColor || "#ffffff").multiplyScalar(b);
-    this.clothMats.forEach((m) => { m.color.copy(col); });
+    this.currentOutfitTint = hexColor || "#ffffff";
+    this.clothMats.forEach((m) => { m.color.copy(col); m.needsUpdate = true; });
   }
 
   setBrightness(val) {
