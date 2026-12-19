@@ -298,6 +298,41 @@ export class VTuberStage {
     });
 
     this.scene.add(this.modelGroup);
+    this.modelGroup.updateMatrixWorld(true);
+
+    // Measure exact live world anchors for Top (Ao), Bottoms (Quan), and Body so garments NEVER float behind the hair!
+    const measureGroup = (nodes) => {
+      const box = new THREE.Box3();
+      (nodes || []).forEach((n) => {
+        n.updateMatrixWorld(true);
+        const b = new THREE.Box3().setFromObject(n);
+        if (!b.isEmpty()) box.union(b);
+      });
+      if (box.isEmpty()) return null;
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(size);
+      return { box, center, size };
+    };
+
+    let bodyNode = null;
+    obj.traverse((c) => { if (c.isMesh && /^body($|_)/i.test(c.name || c.parent?.name || "")) bodyNode = c; });
+    this.anchors = {
+      top: measureGroup(this.partGroups.shirt) || {
+        center: new THREE.Vector3(0, 1.115, 0.193),
+        size: new THREE.Vector3(0.736, 0.606, 0.290)
+      },
+      bottom: measureGroup(this.partGroups.shorts) || {
+        center: new THREE.Vector3(0, 0.943, 0.184),
+        size: new THREE.Vector3(0.334, 0.246, 0.225)
+      },
+      body: bodyNode ? measureGroup([bodyNode]) : {
+        center: new THREE.Vector3(0, 0.753, 0.189),
+        size: new THREE.Vector3(1.455, 1.463, 0.217)
+      }
+    };
+
     this.physics.registerParts(physicsParts);
     this.setCameraPreset("wide");
   }
@@ -341,50 +376,81 @@ export class VTuberStage {
 
   addBuiltInGarment(slot = "top") {
     if (!this.modelGroup) throw new Error("Wait for the base model to finish loading first.");
+    const a = this.anchors || {
+      top: { center: new THREE.Vector3(0, 1.115, 0.193), size: new THREE.Vector3(0.736, 0.606, 0.290) },
+      bottom: { center: new THREE.Vector3(0, 0.943, 0.184), size: new THREE.Vector3(0.334, 0.246, 0.225) },
+      body: { center: new THREE.Vector3(0, 0.753, 0.189), size: new THREE.Vector3(1.455, 1.463, 0.217) }
+    };
     const group = new THREE.Group();
+
     if (slot === "top") {
-      // Clean stylized pastel cropped tee / top fitted to torso
-      const mat = new THREE.MeshBasicMaterial({ color: 0xf9a8d4, side: THREE.DoubleSide, toneMapped: false });
-      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.34, 24), mat);
-      torso.scale.set(1.22, 1, 0.85);
-      const sleeveL = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.055, 0.18, 16), mat);
+      // Exact coordinate fit over Ao (torso center z = +0.193, NOT z = 0!)
+      const mat = new THREE.MeshBasicMaterial({ color: 0xf472b6, side: THREE.DoubleSide, toneMapped: false });
+      const bodyW = a.bottom.size.x * 0.96;
+      const topH = a.top.size.y * 0.80;
+      const topD = a.top.size.z * 0.84;
+
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(bodyW * 0.44, bodyW * 0.50, topH, 28), mat);
+      torso.scale.set(1.0, 1.0, topD / bodyW);
+      group.add(torso);
+
+      // Matching T-pose short sleeves aligned cleanly at shoulder height
+      const sleeveLen = a.top.size.x * 0.30;
+      const sleeveRad = 0.068;
+      const sleeveGeo = new THREE.CylinderGeometry(sleeveRad, sleeveRad * 0.92, sleeveLen, 18);
+      const sleeveL = new THREE.Mesh(sleeveGeo, mat);
       sleeveL.rotation.z = Math.PI / 2;
-      sleeveL.position.set(0.22, 0.10, 0);
+      sleeveL.position.set(bodyW * 0.50 + sleeveLen * 0.34, topH * 0.30, 0);
       const sleeveR = sleeveL.clone();
-      sleeveR.position.x = -0.22;
-      group.add(torso, sleeveL, sleeveR);
-      group.position.set(0, 1.12, 0.0);
+      sleeveR.position.x = -sleeveL.position.x;
+      group.add(sleeveL, sleeveR);
+
+      group.position.set(a.top.center.x, a.top.center.y + 0.05, a.top.center.z);
     } else {
-      // Clean stylized dark denim/slate pants fitted over legs
+      // Exact coordinate fit over Quan + legs (center z = +0.184, running straight down both legs!)
       const mat = new THREE.MeshBasicMaterial({ color: 0x334155, side: THREE.DoubleSide, toneMapped: false });
-      const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.15, 0.14, 24), mat);
-      waist.scale.set(1.18, 1, 0.85);
-      waist.position.set(0, 0.24, 0);
-      const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.06, 0.56, 18), mat);
-      legL.position.set(0.085, -0.08, 0);
+      const hipW = a.bottom.size.x * 1.02;
+      const hipD = a.bottom.size.z * 1.02;
+      const waistY = a.bottom.center.y + 0.03;
+
+      const waist = new THREE.Mesh(new THREE.CylinderGeometry(hipW * 0.48, hipW * 0.50, a.bottom.size.y * 0.65, 26), mat);
+      waist.scale.set(1.0, 1.0, hipD / hipW);
+      waist.position.set(0, 0.25, 0);
+
+      const legLen = Math.max(0.56, a.bottom.center.y - 0.14);
+      const legGeo = new THREE.CylinderGeometry(hipW * 0.24, hipW * 0.17, legLen, 20);
+      const legL = new THREE.Mesh(legGeo, mat);
+      legL.position.set(hipW * 0.24, 0.25 - legLen * 0.5, 0.01);
       const legR = legL.clone();
-      legR.position.x = -0.085;
+      legR.position.x = -legL.position.x;
+
       group.add(waist, legL, legR);
-      group.position.set(0, 0.56, 0.0);
+      group.position.set(a.bottom.center.x, waistY - 0.25, a.bottom.center.z);
     }
+
     this.customOutfitRoot.add(group);
     const id = `outfit_${++this.customOutfitSeq}`;
     const entry = {
       id,
-      name: slot === "top" ? "Built-in Top (Tee)" : "Built-in Pants",
+      name: slot === "top" ? "Built-in Top (Exact Fit)" : "Built-in Pants (Exact Fit)",
       ext: slot.toUpperCase(),
       slot,
       obj: group,
       baseScale: 1.0,
       scale: 1.0,
+      posX: group.position.x,
       posY: group.position.y,
       posZ: group.position.z,
+      rotY: 0,
       visible: true
     };
     this.customOutfits.set(id, entry);
     if (slot === "top") this.setPartVisible("shirt", false);
     if (slot === "bottom") this.setPartVisible("shorts", false);
-    return { id: entry.id, name: entry.name, ext: entry.ext, slot, scale: entry.scale, posY: entry.posY, posZ: entry.posZ, visible: true };
+    return {
+      id: entry.id, name: entry.name, ext: entry.ext, slot,
+      scale: entry.scale, posX: entry.posX, posY: entry.posY, posZ: entry.posZ, rotY: entry.rotY, visible: true
+    };
   }
 
   async addCustomOutfitFile(file, slot = "outfit") {
@@ -413,15 +479,22 @@ export class VTuberStage {
     box.getSize(size);
     box.getCenter(center);
 
+    const a = this.anchors || {
+      top: { center: new THREE.Vector3(0, 1.115, 0.193), size: new THREE.Vector3(0.736, 0.606, 0.290) },
+      bottom: { center: new THREE.Vector3(0, 0.943, 0.184), size: new THREE.Vector3(0.334, 0.246, 0.225) },
+      body: { center: new THREE.Vector3(0, 0.753, 0.189), size: new THREE.Vector3(1.455, 1.463, 0.217) }
+    };
+
+    const target = slot === "top" ? a.top : (slot === "bottom" ? a.bottom : a.top);
+    const targetSpan = slot === "top" ? a.top.size.y : (slot === "bottom" ? Math.max(a.bottom.size.y, 0.65) : 0.95);
     const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-    const baseScale = 0.85 / maxDim;
+    const baseScale = targetSpan / maxDim;
 
     const wrapper = new THREE.Group();
     object.position.sub(center);
     wrapper.add(object);
-    const defaultY = slot === "top" ? 1.12 : (slot === "bottom" ? 0.56 : 1.0);
     wrapper.scale.setScalar(baseScale);
-    wrapper.position.set(0, defaultY, 0.02);
+    wrapper.position.set(target.center.x, target.center.y, target.center.z);
 
     this.customOutfitRoot.add(wrapper);
 
@@ -434,21 +507,18 @@ export class VTuberStage {
       obj: wrapper,
       baseScale,
       scale: 1.0,
-      posY: defaultY,
-      posZ: 0.02,
+      posX: target.center.x,
+      posY: target.center.y,
+      posZ: target.center.z,
+      rotY: 0,
       visible: true
     };
+    this.customOutfits.set(id, entry);
     if (slot === "top") this.setPartVisible("shirt", false);
     if (slot === "bottom") this.setPartVisible("shorts", false);
-    this.customOutfits.set(id, entry);
     return {
-      id: entry.id,
-      name: entry.name,
-      ext: entry.ext,
-      scale: entry.scale,
-      posY: entry.posY,
-      posZ: entry.posZ,
-      visible: entry.visible
+      id: entry.id, name: entry.name, ext: entry.ext, slot,
+      scale: entry.scale, posX: entry.posX, posY: entry.posY, posZ: entry.posZ, rotY: entry.rotY, visible: true
     };
   }
 
@@ -459,21 +529,14 @@ export class VTuberStage {
     entry.obj.visible = entry.visible;
   }
 
-  updateCustomOutfitTransform(id, { scale, posY, posZ }) {
+  updateCustomOutfitTransform(id, { scale, posX, posY, posZ, rotY }) {
     const entry = this.customOutfits.get(id);
     if (!entry) return;
-    if (typeof scale === "number") {
-      entry.scale = scale;
-      entry.obj.scale.setScalar(entry.baseScale * scale);
-    }
-    if (typeof posY === "number") {
-      entry.posY = posY;
-      entry.obj.position.y = posY;
-    }
-    if (typeof posZ === "number") {
-      entry.posZ = posZ;
-      entry.obj.position.z = posZ;
-    }
+    if (typeof scale === "number") { entry.scale = scale; entry.obj.scale.setScalar(entry.baseScale * scale); }
+    if (typeof posX === "number") { entry.posX = posX; entry.obj.position.x = posX; }
+    if (typeof posY === "number") { entry.posY = posY; entry.obj.position.y = posY; }
+    if (typeof posZ === "number") { entry.posZ = posZ; entry.obj.position.z = posZ; }
+    if (typeof rotY === "number") { entry.rotY = rotY; entry.obj.rotation.y = rotY * (Math.PI / 180); }
   }
 
   deleteCustomOutfit(id) {

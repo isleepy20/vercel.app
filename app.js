@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v17",
+  settings: "biboo_ai_settings_v18",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v17",
-  savedOutfits: "biboo_saved_outfits_v17"
+  appearance: "biboo_ai_appearance_v18",
+  savedOutfits: "biboo_saved_outfits_v18"
 };
 
 const DEFAULT_SETTINGS = {
@@ -485,8 +485,9 @@ function renderCustomOutfits() {
     };
     sliders.append(
       mk("Scale", "0.2", "2.5", "0.05", o.scale, (v) => { o.scale = v; stage.updateCustomOutfitTransform(o.id, { scale: v }); }),
-      mk("Height", "0.0", "1.8", "0.02", o.posY, (v) => { o.posY = v; stage.updateCustomOutfitTransform(o.id, { posY: v }); }),
-      mk("Depth", "-0.6", "0.6", "0.02", o.posZ, (v) => { o.posZ = v; stage.updateCustomOutfitTransform(o.id, { posZ: v }); })
+      mk("Height", "0.0", "1.8", "0.01", o.posY, (v) => { o.posY = v; stage.updateCustomOutfitTransform(o.id, { posY: v }); }),
+      mk("Depth", "-0.4", "0.6", "0.01", o.posZ, (v) => { o.posZ = v; stage.updateCustomOutfitTransform(o.id, { posZ: v }); }),
+      mk("Rotate°", "-180", "180", "5", o.rotY || 0, (v) => { o.rotY = v; stage.updateCustomOutfitTransform(o.id, { rotY: v }); })
     );
 
     card.append(head, actions, sliders);
