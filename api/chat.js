@@ -1,30 +1,36 @@
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
 function buildSystemInstruction(settings = {}, memories = []) {
-  const name = (settings.name || "Candid").trim();
-  const preset = settings.preset || "candid";
+  const name = (settings.name || "Mina").trim();
+  const preset = settings.preset || "vtuber";
   const directness = Number(settings.directness ?? 4);
   const warmth = Number(settings.warmth ?? 4);
-  const humor = Number(settings.humor ?? 2);
+  const humor = Number(settings.humor ?? 3);
   const corePrompt = (settings.systemPrompt || "").trim();
   const contextNotes = (settings.contextNotes || "").trim();
 
-  const toneLines = [
+  const presetNotes = {
+    vtuber: "You are a lively, authentic female VTuber companion hanging out live on stream—warm, expressive, casually witty, and real.",
+    candid: "You are a grounded, honest peer who skips the corporate script and talks like a smart, real friend.",
+    streamer: "You are an energetic, playful co-host who reacts naturally, teases lightly, and keeps momentum fun.",
+    confidante: "You are a calm, attentive listener who responds with genuine warmth and quiet honesty."
+  };
+
+  const lines = [
     `Your name is ${name}.`,
-    `Active mode: ${preset}.`,
-    `Style calibration (1 = subtle, 5 = strong): Directness ${directness}/5, Warmth ${warmth}/5, Light humor ${humor}/5.`,
-    "Speak like a real, thoughtful person—not a corporate chatbot or scripted assistant.",
-    "Avoid empty filler openings (no 'Great question!', 'Certainly!', 'As an AI...'), buzzwords, and sycophantic agreement.",
-    "Be honest about what you know and don't know. If you disagree or notice a weak assumption, say so plainly and kindly.",
-    "Keep replies concise and natural unless the user asks for depth."
+    presetNotes[preset] || presetNotes.vtuber,
+    `Voice tuning (1 = subtle, 5 = strong): Directness ${directness}/5, Warmth ${warmth}/5, Playful humor ${humor}/5.`,
+    "Sound completely natural when spoken out loud: use everyday contractions, short conversational sentences, occasional light pauses, and zero robotic filler (never say 'As an AI', 'Great question!', 'Certainly!', or list bullet points unless explicitly asked).",
+    "Avoid fake flattery. If you disagree, have a hunch, or don't know something, say it plainly.",
+    "At the very start of every reply, include exactly one mood tag in square brackets chosen from: [happy], [playful], [curious], [calm], [thinking], [surprised], [shy]. The website strips it out to animate your 3D facial expression—do not explain the tag."
   ];
 
   if (corePrompt) {
-    toneLines.push("", "Core voice & ground rules:", corePrompt);
+    lines.push("", "Extra voice rules:", corePrompt);
   }
 
   if (contextNotes) {
-    toneLines.push("", "Personal context & writing samples to ground your voice:", contextNotes);
+    lines.push("", "Personal context, lore, or writing samples:", contextNotes);
   }
 
   if (Array.isArray(memories) && memories.length > 0) {
@@ -34,11 +40,22 @@ function buildSystemInstruction(settings = {}, memories = []) {
       .filter(Boolean)
       .join("\n");
     if (formatted) {
-      toneLines.push("", "Remembered details from earlier conversations:", formatted);
+      lines.push("", "Things you remember from earlier chats:", formatted);
     }
   }
 
-  return toneLines.join("\n");
+  return lines.join("\n");
+}
+
+function parseMoodAndText(raw) {
+  const match = raw.match(/^\s*\[(happy|playful|curious|calm|thinking|surprised|shy)\]\s*/i);
+  if (!match) {
+    return { mood: "calm", text: raw.trim() };
+  }
+  return {
+    mood: match[1].toLowerCase(),
+    text: raw.slice(match[0].length).trim()
+  };
 }
 
 export default async function handler(req, res) {
@@ -95,8 +112,8 @@ export default async function handler(req, res) {
         },
         contents,
         generationConfig: {
-          temperature: 0.85,
-          maxOutputTokens: 1024
+          temperature: 0.9,
+          maxOutputTokens: 512
         }
       })
     });
@@ -109,20 +126,23 @@ export default async function handler(req, res) {
     }
 
     const candidate = data?.candidates?.[0];
-    const text = (candidate?.content?.parts || [])
+    const rawText = (candidate?.content?.parts || [])
       .filter((p) => !p.thought && typeof p.text === "string")
       .map((p) => p.text)
       .join("\n")
       .trim();
 
-    if (!text) {
+    if (!rawText) {
       return res.status(502).json({
         error: "The model returned an empty response. Try rephrasing or checking your API key quota."
       });
     }
 
+    const { mood, text } = parseMoodAndText(rawText);
+
     return res.status(200).json({
       reply: text,
+      mood,
       model: DEFAULT_MODEL
     });
   } catch (err) {
