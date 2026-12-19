@@ -51,17 +51,28 @@ export default async function handler(req, res) {
 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(DEFAULT_TTS_MODEL)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-    const response = await fetch(endpoint, {
+    const payload = JSON.stringify({
+      contents: [{ parts: [{ text: rawText, speechMetadata: { style } }] }],
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } }
+      }
+    });
+
+    let response = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: rawText, speechMetadata: { style } }] }],
-        generationConfig: {
-          responseModalities: ["AUDIO"],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } }
-        }
-      })
+      body: payload
     });
+    // Retry once quickly on temporary high-demand 503/429 spikes
+    if (response.status === 503 || response.status === 429) {
+      await new Promise((r) => setTimeout(r, 450));
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload
+      });
+    }
 
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
