@@ -1,6 +1,5 @@
-// Dedicated VTuber animation & gesture controller.
-// Works on BOTH static .GLB models (expressive whole-body/head choreography)
-// and rigged .VRM models (full humanoid bones: arms, forearms, spine, head, neck).
+// Calm, talking-only VTuber animation controller.
+// Never spins randomly when idle; only animates while actively speaking or reacting.
 
 export const GESTURE_LIST = [
   { id: "relax",   label: "Relax" },
@@ -13,27 +12,25 @@ export const GESTURE_LIST = [
   { id: "think",   label: "Thinking" },
   { id: "shrug",   label: "Shrug" },
   { id: "shy",     label: "Shy" },
-  { id: "sway",    label: "Free Sway" },
-  { id: "spin",    label: "360 Spin" }
+  { id: "sway",    label: "Sway" },
+  { id: "spin",    label: "Spin" }
 ];
 
-// Keyword detector to trigger natural listener reactions immediately from user text
 export function detectGestureFromText(text = "") {
   const s = text.toLowerCase();
-  if (/\b(hi|hey|hello|yo|sup|good morning|welcome|bye|goodbye|see ya)\b/.test(s)) return "wave";
-  if (/\b(haha|lol|lmao|funny|joke|hilarious|yay|awesome|love it|nice|cool|gg)\b/.test(s)) return "bounce";
-  if (/\b(spin|turn around|twirl|360|dance)\b/.test(s)) return "spin";
-  if (/\b(whoa|wait what|omg|no way|seriously|really\?|what!|shocked|insane)\b/.test(s)) return "excited";
-  if (/\b(cute|pretty|sweet|compliment|blush|crush|flirt|adore|bestie)\b/.test(s)) return "shy";
-  if (/\b(think|wonder|maybe|probably|why|how does|explain|meaning|opinion)\b/.test(s)) return "think";
-  if (/\b(idk|dunno|whatever|maybe not|guess so|meh|shrug)\b/.test(s)) return "shrug";
-  if (/\b(no\b|nope|nah|wrong|disagree|never|bad idea|stop)\b/.test(s)) return "shake";
-  if (/\b(yes|yeah|yep|agree|true|right|totally|exactly|okay|ok|got it)\b/.test(s)) return "nod";
+  if (/\b(spin|turn around|twirl|360)\b/.test(s)) return "spin";
+  if (/\b(hi|hey|hello|yo|sup|bye|goodbye)\b/.test(s)) return "wave";
+  if (/\b(haha|lol|funny|yay|awesome|love it|nice|cool)\b/.test(s)) return "bounce";
+  if (/\b(whoa|omg|no way|seriously|shocked)\b/.test(s)) return "excited";
+  if (/\b(cute|pretty|sweet|blush|adore)\b/.test(s)) return "shy";
+  if (/\b(think|wonder|why|how does|explain)\b/.test(s)) return "think";
+  if (/\b(idk|dunno|whatever|meh)\b/.test(s)) return "shrug";
+  if (/\b(no\b|nope|nah|wrong|disagree|stop)\b/.test(s)) return "shake";
+  if (/\b(yes|yeah|yep|agree|true|right|okay|ok)\b/.test(s)) return "nod";
   if (/\?/.test(s)) return "tilt";
   return null;
 }
 
-// Fallback gesture mapped from AI reply mood
 export function gestureFromMood(mood = "calm") {
   const map = {
     happy: "bounce",
@@ -55,9 +52,8 @@ export class AnimationController {
   constructor() {
     this.activeGesture = "relax";
     this.gestureTime = 0;
-    this.gestureDuration = 2.6;
+    this.gestureDuration = 2.4;
     this.mood = "calm";
-    this.speakingEnergy = 0;
     this.lastPos = { y: 0, z: 0 };
     this.lastRot = { x: 0, y: 0, z: 0 };
   }
@@ -66,7 +62,7 @@ export class AnimationController {
     this.mood = mood || "calm";
   }
 
-  trigger(gestureId, durationSec = 2.6) {
+  trigger(gestureId, durationSec = 2.4) {
     const valid = GESTURE_LIST.some((g) => g.id === gestureId);
     this.activeGesture = valid ? gestureId : "relax";
     this.gestureTime = 0;
@@ -74,10 +70,8 @@ export class AnimationController {
   }
 
   update(dt, elapsed, energy, { modelGroup, vrm, motionEnabled }) {
-    this.speakingEnergy = energy;
     this.gestureTime += dt;
 
-    // Auto-return to relaxed idle when a one-shot gesture finishes
     if (this.activeGesture !== "relax" && this.gestureTime >= this.gestureDuration) {
       this.activeGesture = "relax";
       this.gestureTime = 0;
@@ -85,73 +79,73 @@ export class AnimationController {
 
     if (!motionEnabled) return;
 
+    const isTalking = energy > 0.04;
+    // Block spin completely unless actively talking
+    if (this.activeGesture === "spin" && !isTalking) {
+      this.activeGesture = "relax";
+    }
+
     const p = this.gestureDuration > 0 ? Math.min(1, this.gestureTime / this.gestureDuration) : 1;
-    // Smooth bell envelope so gestures ease in and out organically
     const env = this.activeGesture === "relax" ? 1 : Math.sin(p * Math.PI);
     const gt = this.gestureTime;
 
-    // Target transform for whole model (works great on static GLB + complements VRM)
-    let ty = Math.sin(elapsed * 1.7) * 0.011 + energy * 0.025;
+    // Very calm breathing idle when silent; lively only when speaking
+    let ty = Math.sin(elapsed * 1.4) * 0.005 + energy * 0.018;
     let tz = 0;
-    let rx = Math.sin(elapsed * 1.2) * 0.01;
-    let ry = Math.sin(elapsed * 0.55) * 0.038 + Math.sin(elapsed * 3.8) * energy * 0.032;
-    let rz = Math.sin(elapsed * 0.85) * 0.012;
+    let rx = Math.sin(elapsed * 1.1) * 0.004;
+    let ry = isTalking ? Math.sin(elapsed * 3.0) * energy * 0.025 : 0;
+    let rz = 0;
 
     switch (this.activeGesture) {
       case "wave":
-        rz += Math.sin(gt * 7.5) * 0.048 * env;
-        ry += Math.sin(gt * 3.8) * 0.07 * env;
-        ty += Math.abs(Math.sin(gt * 3.8)) * 0.016 * env;
+        rz += Math.sin(gt * 6.5) * 0.032 * env;
+        ry += Math.sin(gt * 3.4) * 0.045 * env;
+        ty += Math.abs(Math.sin(gt * 3.4)) * 0.01 * env;
         break;
       case "nod":
-        rx += Math.sin(gt * 9.5) * 0.065 * env;
-        ty += Math.sin(gt * 9.5) * 0.018 * env;
+        rx += Math.sin(gt * 8.5) * 0.045 * env;
+        ty += Math.sin(gt * 8.5) * 0.01 * env;
         break;
       case "shake":
-        ry += Math.sin(gt * 11.0) * 0.14 * env;
+        ry += Math.sin(gt * 9.5) * 0.09 * env;
         break;
       case "tilt":
-        rz += 0.085 * env;
-        tz += 0.04 * env;
+        rz += 0.06 * env;
         break;
       case "bounce":
-        ty += Math.abs(Math.sin(gt * 8.2)) * 0.055 * env;
-        rz += Math.sin(gt * 4.1) * 0.035 * env;
+        ty += Math.abs(Math.sin(gt * 7.5)) * 0.038 * env;
+        rz += Math.sin(gt * 3.7) * 0.022 * env;
         break;
       case "excited":
-        ty += Math.abs(Math.sin(gt * 10.5)) * 0.082 * env;
-        rx -= 0.045 * env;
-        tz += 0.055 * env;
-        break;
-      case "think":
-        rz -= 0.065 * env;
-        ry -= 0.09 * env;
+        ty += Math.abs(Math.sin(gt * 9.2)) * 0.055 * env;
         rx -= 0.03 * env;
         break;
+      case "think":
+        rz -= 0.045 * env;
+        ry -= 0.05 * env;
+        break;
       case "shrug":
-        ty += 0.03 * env;
-        rz += Math.sin(gt * 5.0) * 0.032 * env;
+        ty += 0.02 * env;
+        rz += Math.sin(gt * 4.5) * 0.022 * env;
         break;
       case "shy":
-        ry += Math.sin(gt * 2.5) * 0.09 * env;
-        rz += 0.06 * env;
-        rx += 0.04 * env;
-        tz -= 0.03 * env;
+        ry += Math.sin(gt * 2.4) * 0.06 * env;
+        rz += 0.04 * env;
         break;
       case "sway":
-        ry += Math.sin(gt * 2.8) * 0.24 * env;
-        rz += Math.sin(gt * 2.8) * 0.06 * env;
-        ty += Math.abs(Math.sin(gt * 2.8)) * 0.03 * env;
+        ry += Math.sin(gt * 2.4) * 0.1 * env;
+        rz += Math.sin(gt * 2.4) * 0.03 * env;
         break;
       case "spin":
+        // Only runs while talking (guarded above)
         ry += p * Math.PI * 2;
-        ty += Math.sin(p * Math.PI) * 0.04;
+        ty += Math.sin(p * Math.PI) * 0.025;
         break;
       default:
         break;
     }
 
-    const blend = Math.min(1, dt * 8);
+    const blend = Math.min(1, dt * 7);
     this.lastPos.y = lerp(this.lastPos.y, ty, blend);
     this.lastPos.z = lerp(this.lastPos.z, tz, blend);
     this.lastRot.x = lerp(this.lastRot.x, rx, blend);
@@ -166,7 +160,6 @@ export class AnimationController {
       modelGroup.rotation.z = this.lastRot.z;
     }
 
-    // Full humanoid bone animation when a rigged .VRM avatar is loaded
     if (vrm?.humanoid) {
       this._applyVrmBones(vrm.humanoid, elapsed, gt, env, energy, blend);
     }
@@ -174,73 +167,30 @@ export class AnimationController {
 
   _applyVrmBones(humanoid, elapsed, gt, env, energy, blend) {
     const head = humanoid.getNormalizedBoneNode("head");
-    const neck = humanoid.getNormalizedBoneNode("neck");
     const spine = humanoid.getNormalizedBoneNode("spine");
     const lUpper = humanoid.getNormalizedBoneNode("leftUpperArm");
     const rUpper = humanoid.getNormalizedBoneNode("rightUpperArm");
     const lLower = humanoid.getNormalizedBoneNode("leftLowerArm");
     const rLower = humanoid.getNormalizedBoneNode("rightLowerArm");
 
-    // Relaxed neutral baseline
-    let hx = Math.sin(elapsed * 5.8) * energy * 0.05;
-    let hy = Math.sin(elapsed * 0.65) * 0.04;
-    let hz = Math.sin(elapsed * 0.9) * 0.025;
-    let sx = Math.sin(elapsed * 1.6) * 0.018;
-
-    let luZ = -1.18 + Math.sin(elapsed * 2.2) * energy * 0.08;
-    let ruZ = 1.18 - Math.sin(elapsed * 2.2 + 0.5) * energy * 0.08;
-    let luX = 0;
-    let ruX = 0;
+    let hx = Math.sin(elapsed * 5.0) * energy * 0.04;
+    let hy = 0;
+    let hz = 0;
+    let sx = Math.sin(elapsed * 1.4) * 0.01;
+    let luZ = -1.18 + Math.sin(elapsed * 2.0) * energy * 0.06;
+    let ruZ = 1.18 - Math.sin(elapsed * 2.0) * energy * 0.06;
     let llZ = -0.14;
     let rlZ = 0.14;
 
-    switch (this.activeGesture) {
-      case "wave":
-        ruZ = lerp(ruZ, -0.35 + Math.sin(gt * 9.0) * 0.25, env);
-        ruX = lerp(ruX, -0.3, env);
-        rlZ = lerp(rlZ, -0.5 + Math.sin(gt * 9.0) * 0.35, env);
-        hz += 0.08 * env;
-        break;
-      case "nod":
-        hx += Math.sin(gt * 9.5) * 0.22 * env;
-        break;
-      case "shake":
-        hy += Math.sin(gt * 11.5) * 0.3 * env;
-        break;
-      case "tilt":
-        hz += 0.22 * env;
-        if (neck) neck.rotation.z = lerp(neck.rotation.z, 0.08 * env, blend);
-        break;
-      case "bounce":
-      case "excited":
-        luZ = lerp(luZ, -0.65 + Math.sin(gt * 8.0) * 0.18, env);
-        ruZ = lerp(ruZ, 0.65 - Math.sin(gt * 8.0) * 0.18, env);
-        llZ = lerp(llZ, -0.55, env);
-        rlZ = lerp(rlZ, 0.55, env);
-        sx -= 0.06 * env;
-        break;
-      case "think":
-        ruZ = lerp(ruZ, 0.45, env);
-        ruX = lerp(ruX, -0.75, env);
-        rlZ = lerp(rlZ, 1.35, env);
-        hz -= 0.16 * env;
-        hy -= 0.14 * env;
-        break;
-      case "shrug":
-        luZ = lerp(luZ, -0.82, env);
-        ruZ = lerp(ruZ, 0.82, env);
-        llZ = lerp(llZ, -0.78, env);
-        rlZ = lerp(rlZ, 0.78, env);
-        hz += 0.1 * env;
-        break;
-      case "shy":
-        luZ = lerp(luZ, -1.02, env);
-        ruZ = lerp(ruZ, 1.02, env);
-        hx += 0.12 * env;
-        hy += Math.sin(gt * 2.5) * 0.12 * env;
-        break;
-      default:
-        break;
+    if (this.activeGesture === "wave") {
+      ruZ = lerp(ruZ, -0.35 + Math.sin(gt * 8.0) * 0.22, env);
+      rlZ = lerp(rlZ, -0.5 + Math.sin(gt * 8.0) * 0.3, env);
+    } else if (this.activeGesture === "nod") {
+      hx += Math.sin(gt * 9.0) * 0.18 * env;
+    } else if (this.activeGesture === "shake") {
+      hy += Math.sin(gt * 10.5) * 0.22 * env;
+    } else if (this.activeGesture === "tilt") {
+      hz += 0.18 * env;
     }
 
     if (head) {
@@ -249,28 +199,23 @@ export class AnimationController {
       head.rotation.z = lerp(head.rotation.z, hz, blend);
     }
     if (spine) spine.rotation.x = lerp(spine.rotation.x, sx, blend);
-    if (lUpper) {
-      lUpper.rotation.z = lerp(lUpper.rotation.z, luZ, blend);
-      lUpper.rotation.x = lerp(lUpper.rotation.x, luX, blend);
-    }
-    if (rUpper) {
-      rUpper.rotation.z = lerp(rUpper.rotation.z, ruZ, blend);
-      rUpper.rotation.x = lerp(rUpper.rotation.x, ruX, blend);
-    }
+    if (lUpper) lUpper.rotation.z = lerp(lUpper.rotation.z, luZ, blend);
+    if (rUpper) rUpper.rotation.z = lerp(rUpper.rotation.z, ruZ, blend);
     if (lLower) lLower.rotation.z = lerp(lLower.rotation.z, llZ, blend);
     if (rLower) rLower.rotation.z = lerp(rLower.rotation.z, rlZ, blend);
   }
 }
 
+// Talking-only gesture picker (never randomly spins during calm/idle!)
 export function pickTalkGesture(mood = "calm") {
   const pools = {
-    happy: ["bounce", "wave", "sway", "spin", "nod"],
-    playful: ["sway", "tilt", "spin", "bounce", "shrug"],
-    curious: ["tilt", "think", "nod", "sway"],
+    happy: ["bounce", "wave", "nod", "tilt"],
+    playful: ["tilt", "bounce", "shrug", "sway"],
+    curious: ["tilt", "think", "nod"],
     thinking: ["think", "tilt", "nod"],
     surprised: ["excited", "bounce", "shake"],
-    shy: ["shy", "tilt", "sway"],
-    calm: ["nod", "sway", "tilt", "relax"]
+    shy: ["shy", "tilt"],
+    calm: ["nod", "tilt", "relax"]
   };
   const pool = pools[mood] || pools.calm;
   return pool[Math.floor(Math.random() * pool.length)];

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Kasey v14 — 3D VTuber AI</title>
+  <title>Kasey v15 — 3D VTuber AI</title>
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -14,8 +14,21 @@
     }
   </script>
 </head>
-<body data-theme="bijou">
+<body data-wallpaper="sunset">
   <div class="bg-wallpaper" id="bgWallpaper"></div>
+
+  <!-- Clean Mic Permission Pop-up (replaces manual mic toggle!) -->
+  <div class="mic-modal-backdrop" id="micPromptModal">
+    <div class="mic-modal glass">
+      <div class="mic-modal-icon">🎙️</div>
+      <h2>Allow Microphone?</h2>
+      <p>Let Kasey hear you in real time with minimal delay. You can speak anytime once allowed.</p>
+      <div class="mic-modal-actions">
+        <button type="button" class="btn-primary" id="allowMicPopupBtn">Allow Mic</button>
+        <button type="button" class="btn-secondary" id="skipMicPopupBtn">Text Only</button>
+      </div>
+    </div>
+  </div>
 
   <div class="studio">
     <div class="stage-wrap">
@@ -26,40 +39,31 @@
         <p id="loaderText">Loading model...</p>
       </div>
 
-      <!-- Minimalist floating top bar -->
+      <!-- Ultra-minimal top bar (no mic toggle clutter!) -->
       <header class="hud-top">
         <div class="identity-pill glass">
           <span class="status-dot" id="statusDot"></span>
           <span class="brand-name" id="aiTitle">Kasey</span>
-          <span class="ver-tag">v14</span>
-          <span class="mood-pill" id="moodPill">Calm</span>
+          <span class="ver-tag">v15</span>
+          <span class="mic-badge hidden" id="micAllowedBadge">Mic On</span>
         </div>
 
         <nav class="hud-actions">
-          <button class="icon-pill glass" id="toggleWakeBtn" type="button" title='Wake word mic ("Kasey")'>🎙️</button>
-          <button class="icon-pill glass" id="toggleSpeechBtn" type="button" title="Voice output">🔊</button>
-          <button class="icon-pill glass accent-pill" id="openStudioBtn" type="button" title="Changing Room &amp; Settings">✦</button>
-          <button class="icon-pill glass" id="toggleChatBtn" type="button" title="Toggle chat">💬</button>
+          <button class="icon-pill glass" id="toggleSpeechBtn" type="button" title="Mute / Unmute Voice">🔊</button>
+          <button class="icon-pill glass accent-pill" id="openStudioBtn" type="button" title="Changing Room &amp; Wallpaper">✦</button>
+          <button class="icon-pill glass" id="toggleChatBtn" type="button" title="Show / Hide Chat">💬</button>
         </nav>
       </header>
 
-      <!-- Live mic / caption bar -->
+      <!-- Live speech caption -->
       <div class="caption-bar glass hidden" id="captionBar">
         <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
         <span id="captionText"></span>
       </div>
-
-      <!-- Slim camera controls -->
-      <div class="camera-rail glass">
-        <button type="button" id="zoomInBtn" title="Zoom in">＋</button>
-        <button type="button" id="zoomOutBtn" title="Zoom out">－</button>
-        <button type="button" data-cam="closeup" title="Close-up">◉</button>
-        <button type="button" data-cam="wide" title="Full view">⌂</button>
-      </div>
     </div>
 
-    <!-- Clean minimal chat panel -->
-    <aside class="chat-panel glass" id="chatPanel">
+    <!-- Clean slim chat panel (starts compact & minimal) -->
+    <aside class="chat-panel glass hidden" id="chatPanel">
       <div class="chat-head">
         <span class="chat-label" id="modelTag">Connecting…</span>
         <div class="chat-head-actions">
@@ -70,7 +74,7 @@
 
       <div class="chat-scroll" id="chatScroll">
         <div class="empty-state" id="emptyState">
-          <p>Tap 🎙️ and say <strong>"Kasey"</strong> to talk hands-free, or type below.</p>
+          <p>Just speak into your mic or type below.</p>
         </div>
         <div class="messages" id="messages" aria-live="polite"></div>
       </div>
@@ -84,55 +88,45 @@
 
   <div class="backdrop hidden" id="backdrop"></div>
 
-  <!-- Unified Tabbed Studio Drawer -->
+  <!-- Minimal 3-Tab Drawer: Room | Stage | Voice -->
   <aside class="drawer glass hidden" id="studioDrawer">
     <div class="drawer-header">
       <div class="tab-bar" role="tablist">
         <button type="button" class="tab-btn active" data-tab="tabRoom">Room</button>
-        <button type="button" class="tab-btn" data-tab="tabStage">Stage</button>
+        <button type="button" class="tab-btn" data-tab="tabStage">Wallpaper</button>
         <button type="button" class="tab-btn" data-tab="tabVoice">Voice</button>
-        <button type="button" class="tab-btn" data-tab="tabMemory">Memory</button>
       </div>
       <button type="button" class="close-btn" id="closeStudioBtn" aria-label="Close">×</button>
     </div>
 
-    <!-- TAB 1: VISUAL CHANGING ROOM -->
+    <!-- TAB 1: CHANGING ROOM -->
     <div class="drawer-body tab-pane" id="tabRoom">
-      <div class="outfit-summary glass-card" id="outfitSummary">
-        <div class="summary-top">
-          <span class="section-mini-title">Currently Wearing</span>
-          <span class="wearing-count" id="wearingCount">8 / 8</span>
-        </div>
-        <div class="wearing-strip" id="wearingStrip"></div>
-      </div>
-
       <div class="field">
         <div class="row-between">
           <span class="field-title">Outfit Items (Add / Remove)</span>
           <button type="button" class="mini-link" id="resetOutfitBtn">Reset All</button>
         </div>
         <div class="wardrobe-grid" id="wardrobeGrid"></div>
+        <span class="helper-copy" id="wardrobeFeedback"></span>
       </div>
 
       <div class="field">
-        <span class="field-title">Shirt Color / Style</span>
+        <span class="field-title">Shirt Color</span>
         <div class="swatch-row" id="outfitTintSwatches">
-          <button type="button" class="swatch active" data-tint="#ffffff" style="background:#ffffff" title="Original White"></button>
+          <button type="button" class="swatch active" data-tint="#ffffff" style="background:#ffffff" title="White"></button>
           <button type="button" class="swatch" data-tint="#e9d5ff" style="background:#e9d5ff" title="Lavender"></button>
           <button type="button" class="swatch" data-tint="#fbcfe8" style="background:#fbcfe8" title="Sakura"></button>
           <button type="button" class="swatch" data-tint="#bae6fd" style="background:#bae6fd" title="Sky"></button>
           <button type="button" class="swatch" data-tint="#bbf7d0" style="background:#bbf7d0" title="Mint"></button>
-          <button type="button" class="swatch" data-tint="#c4b5fd" style="background:#c4b5fd" title="Iris"></button>
           <button type="button" class="swatch" data-tint="#fed7aa" style="background:#fed7aa" title="Peach"></button>
           <button type="button" class="swatch" data-tint="#475569" style="background:#475569" title="Slate"></button>
         </div>
       </div>
 
       <div class="field vrm-box">
-        <span class="field-title">Upload Custom Outfit / Accessory</span>
-        <p class="helper-copy">Supports <strong>.GLB, .GLTF, .OBJ, .FBX, .VRM</strong></p>
+        <span class="field-title">Upload Custom Outfit (.GLB / .GLTF / .OBJ / .FBX / .VRM)</span>
         <label class="file-btn">
-          + Add Custom Outfit File
+          + Add Custom Outfit
           <input type="file" id="outfitUploadInput" accept=".glb,.gltf,.obj,.fbx,.vrm" hidden />
         </label>
         <span class="helper-copy" id="outfitUploadStatus"></span>
@@ -141,108 +135,91 @@
 
       <div class="field vrm-box">
         <span class="field-title">Swap Full Character Model</span>
-        <p class="helper-copy">Supports <strong>.VRM, .GLB, .GLTF, .OBJ, .FBX</strong></p>
         <label class="file-btn">
-          Upload Character Model
+          Upload .VRM / .GLB / .OBJ / .FBX
           <input type="file" id="modelUploadInput" accept=".vrm,.glb,.gltf,.obj,.fbx" hidden />
         </label>
-        <button type="button" class="btn-secondary hidden" id="resetModelBtn">Back to Default Model</button>
+        <button type="button" class="btn-secondary hidden" id="resetModelBtn">Back to Default</button>
         <span class="helper-copy" id="uploadStatus"></span>
       </div>
     </div>
 
-    <!-- TAB 2: STAGE, WALLPAPER & HAIR PHYSICS -->
+    <!-- TAB 2: DYNAMIC WALLPAPERS & HAIR FIT -->
     <div class="drawer-body tab-pane hidden" id="tabStage">
       <div class="field">
-        <span class="field-title">Wallpaper &amp; Colors</span>
-        <div class="color-pair">
-          <label><span>Top</span><input type="color" id="bgColorTop" value="#261d3a" /></label>
-          <label><span>Bottom</span><input type="color" id="bgColorBot" value="#0d0a16" /></label>
+        <span class="field-title">Dynamic Wallpapers</span>
+        <div class="wallpaper-grid" id="wallpaperGrid">
+          <button type="button" class="wp-card active" data-wp="sunset"><span class="wp-swatch wp-sunset"></span><span>Pastel Sunset</span></button>
+          <button type="button" class="wp-card" data-wp="sakura"><span class="wp-swatch wp-sakura"></span><span>Sakura Breeze</span></button>
+          <button type="button" class="wp-card" data-wp="cafe"><span class="wp-swatch wp-cafe"></span><span>Cozy Café</span></button>
+          <button type="button" class="wp-card" data-wp="mint"><span class="wp-swatch wp-mint"></span><span>Mint Dream</span></button>
+          <button type="button" class="wp-card" data-wp="sky"><span class="wp-swatch wp-sky"></span><span>Sky Daylight</span></button>
+          <button type="button" class="wp-card" data-wp="studio"><span class="wp-swatch wp-studio"></span><span>Violet Studio</span></button>
         </div>
+      </div>
+
+      <div class="field vrm-box">
+        <span class="field-title">Custom Image / GIF Wallpaper</span>
+        <label class="file-btn">
+          Upload Wallpaper
+          <input type="file" id="bgUploadInput" accept="image/*" hidden />
+        </label>
         <label class="slider-field">
           <div class="slider-top"><span>Blur</span><strong id="bgBlurVal">0px</strong></div>
           <input type="range" id="settingBgBlur" min="0" max="20" step="1" value="0" />
         </label>
         <label class="slider-field">
-          <div class="slider-top"><span>Dim</span><strong id="bgDimVal">20%</strong></div>
-          <input type="range" id="settingBgDim" min="0" max="80" step="5" value="20" />
+          <div class="slider-top"><span>Dim</span><strong id="bgDimVal">10%</strong></div>
+          <input type="range" id="settingBgDim" min="0" max="80" step="5" value="10" />
         </label>
-        <label class="file-btn">
-          Upload Wallpaper Image
-          <input type="file" id="bgUploadInput" accept="image/*" hidden />
-        </label>
-        <button type="button" class="btn-secondary hidden" id="resetBgBtn">Reset wallpaper</button>
+        <button type="button" class="btn-secondary hidden" id="resetBgBtn">Remove Custom Image</button>
       </div>
 
       <div class="sliders">
-        <div class="section-mini-title">Hair &amp; Wing Physics</div>
+        <div class="section-mini-title">Hair Fit &amp; Physics</div>
         <label class="toggle-row">
-          <span>Enable spring physics</span>
+          <span>Enable subtle hair sway</span>
           <input type="checkbox" id="settingPhysicsEnabled" checked />
         </label>
         <label class="slider-field">
-          <div class="slider-top"><span>Back Hair Clearance</span><strong id="hairBackVal">0.28</strong></div>
-          <input type="range" id="settingHairBack" min="0.00" max="0.60" step="0.01" value="0.28" />
+          <div class="slider-top"><span>Back Clearance</span><strong id="hairBackVal">0.08</strong></div>
+          <input type="range" id="settingHairBack" min="0.00" max="0.22" step="0.01" value="0.08" />
         </label>
         <label class="slider-field">
-          <div class="slider-top"><span>Hair Lift ↑</span><strong id="hairLiftVal">0.08</strong></div>
-          <input type="range" id="settingHairLift" min="-0.15" max="0.30" step="0.01" value="0.08" />
+          <div class="slider-top"><span>Hair Lift</span><strong id="hairLiftVal">0.00</strong></div>
+          <input type="range" id="settingHairLift" min="-0.02" max="0.08" step="0.005" value="0.00" />
         </label>
         <label class="slider-field">
-          <div class="slider-top"><span>Side Clearance</span><strong id="hairSideVal">0.08</strong></div>
-          <input type="range" id="settingHairSide" min="0.00" max="0.28" step="0.01" value="0.08" />
+          <div class="slider-top"><span>Bounce</span><strong id="physBounceVal">0.85</strong></div>
+          <input type="range" id="settingPhysBounce" min="0.0" max="1.6" step="0.05" value="0.85" />
         </label>
-        <label class="slider-field">
-          <div class="slider-top"><span>Bounce</span><strong id="physBounceVal">1.75</strong></div>
-          <input type="range" id="settingPhysBounce" min="0.0" max="3.0" step="0.05" value="1.75" />
-        </label>
-        <label class="slider-field">
-          <div class="slider-top"><span>Breeze</span><strong id="physWindVal">0.55</strong></div>
-          <input type="range" id="settingPhysWind" min="0.0" max="1.5" step="0.05" value="0.55" />
-        </label>
-      </div>
-
-      <div class="field vrm-box">
-        <span class="field-title">Custom Animations (.VRMA / .GLB)</span>
-        <div class="chip-grid" id="customAnimList"></div>
-        <label class="file-btn">
-          Upload Animation File
-          <input type="file" id="animUploadInput" accept=".vrma,.glb" hidden />
-        </label>
-        <button type="button" class="btn-secondary hidden" id="stopCustomAnimBtn">Stop animation</button>
-        <span class="helper-copy" id="customAnimStatus"></span>
       </div>
     </div>
 
-    <!-- TAB 3: VOICE & WAKE WORD -->
+    <!-- TAB 3: VOICE & MEMORY -->
     <div class="drawer-body tab-pane hidden" id="tabVoice">
       <div class="sliders">
-        <div class="section-mini-title">Device Mic &amp; Wake Word</div>
+        <div class="section-mini-title">Mic &amp; Voice</div>
         <div class="mic-status-box">
           <span class="status-dot" id="micStatusDot"></span>
-          <span id="micStatusText">Mic off — tap 🎙️ above or button below</span>
+          <span id="micStatusText">Waiting for mic permission</span>
         </div>
-        <button type="button" class="btn-primary" id="enableMicBtn">Enable Mic ("Kasey")</button>
-        <label class="field">
-          <span>Wake Word</span>
-          <input type="text" id="settingWakeWord" maxlength="24" placeholder="Kasey" value="Kasey" />
-        </label>
-        <p class="helper-copy">Also catches common spellings like Casey, Kacy, Kaycee, and "Hey Kasey". Once she finishes speaking, she listens again automatically.</p>
+        <button type="button" class="btn-secondary" id="reopenMicPromptBtn">Request Mic Permission</button>
         <label class="field">
           <span>Studio Voice</span>
           <select id="settingTtsVoice">
             <option value="Kore">Kore — Warm &amp; natural</option>
             <option value="Aoede">Aoede — Breezy &amp; expressive</option>
             <option value="Autonoe">Autonoe — Bright</option>
-            <option value="Despina">Despina — Smooth &amp; relaxed</option>
+            <option value="Despina">Despina — Smooth</option>
             <option value="Sulafat">Sulafat — Soft &amp; warm</option>
             <option value="Vindemiatrix">Vindemiatrix — Gentle</option>
             <option value="Callirrhoe">Callirrhoe — Easy-going</option>
             <option value="Zephyr">Zephyr — Energetic</option>
-            <option value="Achernar">Achernar — Soft &amp; airy</option>
+            <option value="Achernar">Achernar — Airy</option>
           </select>
         </label>
-        <button type="button" class="btn-secondary" id="testVoiceBtn">Preview voice</button>
+        <button type="button" class="btn-secondary" id="testVoiceBtn">Preview Voice</button>
         <span class="helper-copy" id="voiceTestStatus"></span>
       </div>
 
@@ -262,21 +239,20 @@
       </label>
 
       <label class="field">
-        <span class="field-title">Personal Context / Style</span>
-        <textarea id="settingContext" rows="3" placeholder="Backstory, humor, or notes…"></textarea>
+        <span class="field-title">Personal Context</span>
+        <textarea id="settingContext" rows="2" placeholder="Notes or style…"></textarea>
       </label>
 
       <button type="button" class="btn-primary" id="saveSettingsBtn">Save</button>
-    </div>
 
-    <!-- TAB 4: MEMORY -->
-    <div class="drawer-body tab-pane hidden" id="tabMemory">
-      <form class="memory-add" id="memoryForm">
-        <input type="text" id="memoryInput" maxlength="240" placeholder="Add a memory…" />
-        <button type="submit" class="btn-primary">Add</button>
-      </form>
-      <ul class="memory-list" id="memoryList"></ul>
-      <button type="button" class="btn-secondary danger-outline" id="clearMemoryBtn">Clear all</button>
+      <div class="sliders">
+        <div class="section-mini-title">Memories</div>
+        <form class="memory-add" id="memoryForm">
+          <input type="text" id="memoryInput" maxlength="200" placeholder="Add a memory…" />
+          <button type="submit" class="btn-primary">Add</button>
+        </form>
+        <ul class="memory-list" id="memoryList"></ul>
+      </div>
     </div>
   </aside>
 

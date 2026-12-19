@@ -1,11 +1,12 @@
-// Visibly smooth spring-damper physics for hair & wings with strict back-body clearance.
+// Anchored spring-damper physics: hair stays attached to the skull (zero side-to-side drift!)
+// and keys every sub-mesh by UUID so multi-primitive hair meshes never detach.
 export const DEFAULT_PHYSICS = {
   enabled: true,
-  stiffness: 14.0,
-  damping: 3.8,
-  wind: 0.55,
-  bounce: 1.75,
-  bodyClamp: 0.24
+  stiffness: 16.0,
+  damping: 5.5,
+  wind: 0.25,
+  bounce: 0.85,
+  bodyClamp: 0.14
 };
 
 class Spring1D {
@@ -35,95 +36,70 @@ export class HairAndBodyPhysics {
   registerParts(parts = []) {
     this.springs.clear();
     for (const part of parts) {
-      this.springs.set(part.name, {
+      // Key by UUID so multi-primitive meshes (HairBack_1, HairBack_2) stay locked together!
+      this.springs.set(part.obj.uuid, {
         part,
-        sx: new Spring1D(0),
-        sy: new Spring1D(0),
-        sz: new Spring1D(0),
         rx: new Spring1D(0),
         rz: new Spring1D(0)
       });
     }
   }
 
-  update(dt, elapsed, modelGroup, hairOffset = { lift: 0.08, back: 0.28, side: 0.08 }) {
+  update(dt, elapsed, modelGroup, hairOffset = { lift: 0.0, back: 0.08, side: 0.0 }) {
     if (!modelGroup || this.springs.size === 0) return;
 
     const safeDt = Math.max(dt, 0.001);
     const vy = (modelGroup.position.y - this.prev.y) / safeDt;
-    const vRotY = (modelGroup.rotation.y - this.prev.rotY) / safeDt;
     const vRotZ = (modelGroup.rotation.z - this.prev.rotZ) / safeDt;
     this.prev.y = modelGroup.position.y;
     this.prev.rotY = modelGroup.rotation.y;
     this.prev.rotZ = modelGroup.rotation.z;
 
-    const { enabled, stiffness, damping, wind, bounce, bodyClamp } = this.config;
+    const { enabled, stiffness, damping, wind, bounce } = this.config;
 
-    for (const { part, sx, sy, sz, rx, rz } of this.springs.values()) {
+    for (const { part, rx, rz } of this.springs.values()) {
       const { obj, name, basePos, baseRot, kind } = part;
 
-      let bx = 0, by = 0, bz = 0;
+      // Hair root stays strictly anchored to skull (no floating/detaching side-to-side!)
+      let by = 0, bz = 0;
       if (kind === "hair") {
-        by = hairOffset.lift;
-        if (/hairback/i.test(name)) bz = -hairOffset.back;
-        else if (/hairbang|hairfront|hairmiddle/i.test(name)) bz = hairOffset.side * 0.45;
-        else if (/hairside\.l/i.test(name)) { bx = hairOffset.side; bz = -hairOffset.back * 0.25; }
-        else if (/hairside\.r/i.test(name)) { bx = -hairOffset.side; bz = -hairOffset.back * 0.25; }
+        by = Math.max(-0.02, Math.min(0.08, hairOffset.lift || 0));
+        if (/hairback/i.test(name)) {
+          bz = -Math.max(0.0, Math.min(0.22, hairOffset.back || 0));
+        }
       }
 
+      obj.position.set(basePos.x, basePos.y + by, basePos.z + bz);
+
       if (!enabled) {
-        obj.position.set(basePos.x + bx, basePos.y + by, basePos.z + bz);
         obj.rotation.copy(baseRot);
         continue;
       }
 
-      const phase = name.length * 0.85;
-      const sway = Math.sin(elapsed * 2.1 + phase) * 0.032 * wind;
-      const wave = Math.sin(elapsed * 3.3 + phase * 1.4) * 0.016 * wind;
-
-      let tx = -vRotY * 0.035 * bounce + sway;
-      let ty = -vy * 0.048 * bounce + wave * 0.6;
-      let tz = -Math.abs(vRotY) * 0.025 * bounce;
       let trx = 0;
-      let trz = -vRotZ * 0.065 * bounce + sway * 1.6;
+      let trz = 0;
 
       if (kind === "wing") {
-        trz = Math.sin(elapsed * 3.6) * 0.055 * (0.5 + wind) + Math.abs(vy) * 0.22 * bounce;
-        trx = Math.sin(elapsed * 2.2) * 0.028;
+        trz = Math.sin(elapsed * 2.8) * 0.03 * (0.3 + wind) + Math.abs(vy) * 0.12 * bounce;
+        trx = Math.sin(elapsed * 1.8) * 0.015;
       } else if (/hairback/i.test(name)) {
-        // Back hair visibly bounces & sways behind torso without ever crossing forward into skin
-        tz = -Math.abs(vRotY) * 0.045 * bounce - Math.max(0, -vy) * 0.055 * bounce - Math.abs(wave);
-        trx = Math.max(0.015 * wind, Math.abs(vy) * 0.07 * bounce);
-        trz = -vRotZ * 0.08 * bounce + sway * 1.8;
-        tx = -vRotY * 0.055 * bounce + sway * 1.1;
-      } else if (/hairside/i.test(name)) {
-        const sign = /\.l/i.test(name) ? 1 : -1;
-        tx = sign * Math.max(0, Math.abs(vRotY) * 0.032 * bounce + Math.abs(sway) * 0.7);
-        trz = -vRotZ * 0.075 * bounce + sway * 1.6;
+        // Gentle vertical breathing flare backward away from the back — never clips forward into skin
+        const breath = Math.sin(elapsed * 1.8) * 0.006 * wind;
+        trx = Math.max(0, 0.008 * wind + Math.abs(vy) * 0.045 * bounce + breath);
+        trz = Math.max(-0.025, Math.min(0.025, -vRotZ * 0.04 * bounce));
+      } else {
+        // Front/side hair stays tightly locked with only micro movement
+        trz = Math.max(-0.012, Math.min(0.012, -vRotZ * 0.02 * bounce));
       }
 
-      const ox = sx.step(tx, stiffness, damping, dt);
-      const oy = sy.step(ty, stiffness * 1.05, damping, dt);
-      const oz = sz.step(tz, stiffness, damping, dt);
-      const orx = rx.step(trx, stiffness * 0.9, damping, dt);
+      const orx = rx.step(trx, stiffness, damping, dt);
       const orz = rz.step(trz, stiffness, damping, dt);
 
-      let finalX = basePos.x + bx + ox;
-      let finalZ = basePos.z + bz + oz;
-      let finalRx = baseRot.x + orx;
-
-      if (/hairback/i.test(name)) {
-        const wall = basePos.z - Math.max(hairOffset.back, bodyClamp);
-        if (finalZ > wall) { finalZ = wall; if (sz.vel > 0) sz.vel *= -0.2; }
-        if (finalRx < 0) finalRx = 0;
-      } else if (/hairside\.l/i.test(name)) {
-        finalX = Math.max(finalX, basePos.x + hairOffset.side * 0.55);
-      } else if (/hairside\.r/i.test(name)) {
-        finalX = Math.min(finalX, basePos.x - hairOffset.side * 0.55);
-      }
-
-      obj.position.set(finalX, basePos.y + by + oy, finalZ);
-      obj.rotation.set(finalRx, baseRot.y, baseRot.z + orz);
+      obj.rotation.set(
+        baseRot.x + (/hairback/i.test(name) ? Math.max(0, orx) : orx),
+        baseRot.y,
+        baseRot.z + orz
+      );
     }
   }
 }

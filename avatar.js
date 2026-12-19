@@ -23,9 +23,9 @@ export class VTuberStage {
     this.brightness = Number(opts.brightness ?? 1.0);
     this.motionEnabled = opts.motionEnabled !== false;
     this.hairOffset = {
-      lift: Number(opts.hairLift ?? 0.08),
-      back: Number(opts.hairBack ?? 0.28),
-      side: Number(opts.hairSide ?? 0.08)
+      lift: Number(opts.hairLift ?? 0.0),
+      back: Number(opts.hairBack ?? 0.08),
+      side: Number(opts.hairSide ?? 0.0)
     };
 
     this.speakingEnergy = 0;
@@ -49,10 +49,10 @@ export class VTuberStage {
     this.animator = new AnimationController();
     this.physics = new HairAndBodyPhysics({
       enabled: opts.physicsEnabled !== false,
-      stiffness: Number(opts.physicsStiffness ?? 14),
-      damping: Number(opts.physicsDamping ?? 3.8),
-      wind: Number(opts.physicsWind ?? 0.55),
-      bounce: Number(opts.physicsBounce ?? 1.75)
+      stiffness: Number(opts.physicsStiffness ?? 16),
+      damping: Number(opts.physicsDamping ?? 5.5),
+      wind: Number(opts.physicsWind ?? 0.25),
+      bounce: Number(opts.physicsBounce ?? 0.85)
     });
 
     this._initScene();
@@ -119,6 +119,7 @@ export class VTuberStage {
     });
     this.halo = new THREE.Mesh(haloGeo, this.haloMat);
     this.halo.position.set(0, 1.15, -0.85);
+    this.halo.visible = false;
     this.scene.add(this.halo);
 
     const floorRingGeo = new THREE.RingGeometry(0.45, 0.72, 64);
@@ -153,6 +154,7 @@ export class VTuberStage {
       toneMapped: false
     });
     this.particles = new THREE.Points(geo, this.particleMat);
+    this.particles.visible = false;
     this.scene.add(this.particles);
   }
 
@@ -206,7 +208,7 @@ export class VTuberStage {
     }
     this.modelGroup = new THREE.Group();
     this.customOutfitRoot = new THREE.Group();
-    this.partGroups = { wings: [], headphones: [], mask: [], shoes: [], socks: [], gems: [], jewelry: [], shirt: [] };
+    this.partGroups = { wings: [], headphones: [], mask: [], shoes: [], socks: [], shorts: [], gems: [], jewelry: [], shirt: [] };
     this.clothMats = [];
     const physicsParts = [];
 
@@ -233,6 +235,7 @@ export class VTuberStage {
       else if (/^bitmat($|_)/i.test(n)) indexPart("mask", node);
       else if (/^dep_bong($|_)/i.test(n)) indexPart("shoes", node);
       else if (/^tat($|_)/i.test(n)) indexPart("socks", node);
+      else if (/^quan($|_)/i.test(n)) indexPart("shorts", node);
       else if (/gem/i.test(n)) indexPart("gems", node);
       else if (/vong/i.test(n)) indexPart("jewelry", node);
       else if (/^ao($|_)/i.test(n)) indexPart("shirt", node);
