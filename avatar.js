@@ -457,23 +457,56 @@ export class VTuberStage {
     if (!this.modelGroup) throw new Error("Wait for the base model to finish loading first.");
     const { object, ext } = await this._parse3DFile(file);
 
+    // Detect if the user uploaded a FULL character model (has head/hair/body meshes)
+    const allMeshes = [];
+    object.traverse((c) => { if (c.isMesh) allMeshes.push(c); });
+    const fullCharCount = allMeshes.filter((c) => {
+      const s = `${c.parent?.name || ""} ${c.name || ""}`.toLowerCase();
+      return /hair|head|body|eyeball|teeth/.test(s);
+    }).length;
+    const isFullCharacter = fullCharCount >= 2;
+
+    let displayName = file.name;
+    if (isFullCharacter && (slot === "top" || slot === "bottom")) {
+      const regex = slot === "top"
+        ? /\bao\b|^ao($|_)|shirt|top|hoodie|jacket|sweater|dress|vest/i
+        : /\bquan\b|^quan($|_)|pant|short|skirt|jean|bottom|trouser|underwear|panty/i;
+      let matched = 0;
+      allMeshes.forEach((c) => {
+        const s = `${c.parent?.name || ""} ${c.name || ""}`;
+        const keep = regex.test(s);
+        c.visible = keep;
+        if (keep) matched += 1;
+      });
+      if (matched === 0) {
+        throw new Error(`No ${slot} garment mesh found inside ${file.name}. Upload a standalone ${slot} file or use the Built-in ${slot === "top" ? "Top" : "Pants"} button.`);
+      }
+      displayName = `${slot === "top" ? "Top" : "Bottom"} from ${file.name}`;
+    }
+
+    // Apply the exact same _fixMaterial so Cloth/Acc keep true pastel colors & P_outline stays hidden!
     object.traverse((child) => {
       if (child.isMesh) {
         child.castShadow = false;
         child.receiveShadow = false;
-        const fix = (m) => {
-          if (!m) {
-            return new THREE.MeshStandardMaterial({ color: 0xe9d5ff, roughness: 0.7, side: THREE.DoubleSide });
-          }
-          if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
-          m.side = THREE.DoubleSide;
-          return m;
-        };
-        child.material = Array.isArray(child.material) ? child.material.map(fix) : fix(child.material);
+        const isHair = /hair/i.test(`${child.parent?.name || ""} ${child.name || ""}`);
+        if (Array.isArray(child.material)) {
+          child.material = child.material.map((m) => this._fixMaterial(m, isHair));
+        } else {
+          child.material = this._fixMaterial(child.material, isHair);
+        }
       }
     });
 
-    const box = new THREE.Box3().setFromObject(object);
+    const box = new THREE.Box3();
+    object.updateMatrixWorld(true);
+    object.traverse((c) => {
+      if (c.isMesh && c.visible) {
+        const b = new THREE.Box3().setFromObject(c);
+        if (!b.isEmpty()) box.union(b);
+      }
+    });
+    if (box.isEmpty()) box.setFromObject(object);
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
     box.getSize(size);
@@ -501,7 +534,7 @@ export class VTuberStage {
     const id = `outfit_${++this.customOutfitSeq}`;
     const entry = {
       id,
-      name: file.name,
+      name: displayName,
       ext: ext.toUpperCase(),
       slot,
       obj: wrapper,

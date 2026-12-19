@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v18",
+  settings: "biboo_ai_settings_v19",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v18",
-  savedOutfits: "biboo_saved_outfits_v18"
+  appearance: "biboo_ai_appearance_v19",
+  savedOutfits: "biboo_saved_outfits_v19"
 };
 
 const DEFAULT_SETTINGS = {
