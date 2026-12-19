@@ -339,7 +339,55 @@ export class VTuberStage {
     }
   }
 
-  async addCustomOutfitFile(file) {
+  addBuiltInGarment(slot = "top") {
+    if (!this.modelGroup) throw new Error("Wait for the base model to finish loading first.");
+    const group = new THREE.Group();
+    if (slot === "top") {
+      // Clean stylized pastel cropped tee / top fitted to torso
+      const mat = new THREE.MeshBasicMaterial({ color: 0xf9a8d4, side: THREE.DoubleSide, toneMapped: false });
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.34, 24), mat);
+      torso.scale.set(1.22, 1, 0.85);
+      const sleeveL = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.055, 0.18, 16), mat);
+      sleeveL.rotation.z = Math.PI / 2;
+      sleeveL.position.set(0.22, 0.10, 0);
+      const sleeveR = sleeveL.clone();
+      sleeveR.position.x = -0.22;
+      group.add(torso, sleeveL, sleeveR);
+      group.position.set(0, 1.12, 0.0);
+    } else {
+      // Clean stylized dark denim/slate pants fitted over legs
+      const mat = new THREE.MeshBasicMaterial({ color: 0x334155, side: THREE.DoubleSide, toneMapped: false });
+      const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.15, 0.14, 24), mat);
+      waist.scale.set(1.18, 1, 0.85);
+      waist.position.set(0, 0.24, 0);
+      const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.06, 0.56, 18), mat);
+      legL.position.set(0.085, -0.08, 0);
+      const legR = legL.clone();
+      legR.position.x = -0.085;
+      group.add(waist, legL, legR);
+      group.position.set(0, 0.56, 0.0);
+    }
+    this.customOutfitRoot.add(group);
+    const id = `outfit_${++this.customOutfitSeq}`;
+    const entry = {
+      id,
+      name: slot === "top" ? "Built-in Top (Tee)" : "Built-in Pants",
+      ext: slot.toUpperCase(),
+      slot,
+      obj: group,
+      baseScale: 1.0,
+      scale: 1.0,
+      posY: group.position.y,
+      posZ: group.position.z,
+      visible: true
+    };
+    this.customOutfits.set(id, entry);
+    if (slot === "top") this.setPartVisible("shirt", false);
+    if (slot === "bottom") this.setPartVisible("shorts", false);
+    return { id: entry.id, name: entry.name, ext: entry.ext, slot, scale: entry.scale, posY: entry.posY, posZ: entry.posZ, visible: true };
+  }
+
+  async addCustomOutfitFile(file, slot = "outfit") {
     if (!this.modelGroup) throw new Error("Wait for the base model to finish loading first.");
     const { object, ext } = await this._parse3DFile(file);
 
@@ -371,8 +419,9 @@ export class VTuberStage {
     const wrapper = new THREE.Group();
     object.position.sub(center);
     wrapper.add(object);
+    const defaultY = slot === "top" ? 1.12 : (slot === "bottom" ? 0.56 : 1.0);
     wrapper.scale.setScalar(baseScale);
-    wrapper.position.set(0, 1.05, 0.02);
+    wrapper.position.set(0, defaultY, 0.02);
 
     this.customOutfitRoot.add(wrapper);
 
@@ -381,13 +430,16 @@ export class VTuberStage {
       id,
       name: file.name,
       ext: ext.toUpperCase(),
+      slot,
       obj: wrapper,
       baseScale,
       scale: 1.0,
-      posY: 1.05,
+      posY: defaultY,
       posZ: 0.02,
       visible: true
     };
+    if (slot === "top") this.setPartVisible("shirt", false);
+    if (slot === "bottom") this.setPartVisible("shorts", false);
     this.customOutfits.set(id, entry);
     return {
       id: entry.id,

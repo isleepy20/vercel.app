@@ -459,3 +459,6 @@ input[type="range"] { accent-color: #c084fc; width: 100%; }
 .saved-outfit-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: rgba(168,85,247,0.18); border: 1px solid rgba(233,213,255,0.38); color: #fff; font-size: 0.74rem; cursor: pointer; }
 .saved-outfit-chip button { background: none; border: 0; color: var(--muted); font-size: 0.85rem; cursor: pointer; padding: 0; line-height: 1; }
 .saved-outfit-chip button:hover { color: var(--danger); }
+
+.upload-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.subtle-btn { background: rgba(255,255,255,0.06); border-color: var(--border); font-size: 0.78rem; }

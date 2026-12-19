@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Kasey v16 — 3D VTuber AI</title>
+  <title>Kasey v17 — 3D VTuber AI</title>
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -44,7 +44,7 @@
         <div class="identity-pill glass">
           <span class="status-dot" id="statusDot"></span>
           <span class="brand-name" id="aiTitle">Kasey</span>
-          <span class="ver-tag">v16</span>
+          <span class="ver-tag">v17</span>
           <span class="mic-badge hidden" id="micAllowedBadge">Mic On</span>
         </div>
 
@@ -136,11 +136,16 @@
       </div>
 
       <div class="field vrm-box">
-        <span class="field-title">Upload Custom Outfit (.GLB / .GLTF / .OBJ / .FBX / .VRM)</span>
-        <label class="file-btn">
-          + Add Custom Outfit
-          <input type="file" id="outfitUploadInput" accept=".glb,.gltf,.obj,.fbx,.vrm" hidden />
-        </label>
+        <span class="field-title">Add Top or Bottoms / Pants (.GLB, .GLTF, .OBJ, .FBX, .VRM)</span>
+        <div class="upload-pair">
+          <label class="file-btn">+ Add Top<input type="file" id="topUploadInput" accept=".glb,.gltf,.obj,.fbx,.vrm" hidden /></label>
+          <label class="file-btn">+ Add Bottoms<input type="file" id="bottomUploadInput" accept=".glb,.gltf,.obj,.fbx,.vrm" hidden /></label>
+        </div>
+        <div class="upload-pair">
+          <button type="button" class="btn-secondary" id="addBuiltInTopBtn">Wear Built-In Top</button>
+          <button type="button" class="btn-secondary" id="addBuiltInPantsBtn">Wear Built-In Pants</button>
+        </div>
+        <label class="file-btn subtle-btn">+ Add Full Outfit / Accessory<input type="file" id="outfitUploadInput" accept=".glb,.gltf,.obj,.fbx,.vrm" hidden /></label>
         <span class="helper-copy" id="outfitUploadStatus"></span>
         <div class="custom-outfit-list" id="customOutfitList"></div>
       </div>
@@ -268,6 +273,7 @@
     </div>
   </aside>
 
+  <audio id="ttsAudio" playsinline preload="auto" style="display:none"></audio>
   <script type="module" src="app.js"></script>
 </body>
 </html>

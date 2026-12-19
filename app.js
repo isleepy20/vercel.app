@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v16",
+  settings: "biboo_ai_settings_v17",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v16",
-  savedOutfits: "biboo_saved_outfits_v16"
+  appearance: "biboo_ai_appearance_v17",
+  savedOutfits: "biboo_saved_outfits_v17"
 };
 
 const DEFAULT_SETTINGS = {
@@ -78,20 +78,32 @@ const stage = new VTuberStage($("avatarCanvas"), {
   }
 });
 
-// Audio playback (continuous, natural, smart barge-in support)
-let audioCtx = null;
-let activeAudio = null;
+// Persistent unlockable HTML5 audio element (NEVER falls back to robotic browser TTS!)
+const ttsAudio = $("ttsAudio");
 let activeUrl = null;
 let analyserRaf = null;
 let talkTimer = null;
+let audioUnlocked = false;
+
+// Tiny silent WAV data URI used once on user tap so Android Chrome allows live-mic replies to play Studio TTS
+const SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+function unlockAudioElement() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  try {
+    ttsAudio.src = SILENT_WAV;
+    const p = ttsAudio.play();
+    if (p && typeof p.then === "function") p.then(() => ttsAudio.pause()).catch(() => {});
+  } catch {}
+}
 
 function stopAudio() {
   clearInterval(talkTimer);
   talkTimer = null;
   if (analyserRaf) { cancelAnimationFrame(analyserRaf); analyserRaf = null; }
-  if (activeAudio) { activeAudio.pause(); activeAudio.currentTime = 0; activeAudio = null; }
+  try { ttsAudio.pause(); ttsAudio.currentTime = 0; } catch {}
   if (activeUrl) { URL.revokeObjectURL(activeUrl); activeUrl = null; }
-  if ("speechSynthesis" in window) { try { window.speechSynthesis.cancel(); } catch {} }
   state.isSpeaking = false;
   stage.setSpeakingEnergy(0);
   stage.playGesture("relax", 0.5);
@@ -101,28 +113,6 @@ function stopAudio() {
 function showCaption(text) {
   $("captionText").textContent = text.length > 100 ? `${text.slice(0, 97)}…` : text;
   $("captionBar").classList.remove("hidden");
-}
-
-function speakBrowserFallback(text, mood) {
-  if (!("speechSynthesis" in window)) { stopAudio(); return; }
-  try {
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.rate = 1.04;
-    u.pitch = 1.08;
-    state.isSpeaking = true;
-    showCaption(text);
-    stage.setSpeakingEnergy(0.65);
-    talkTimer = setInterval(() => {
-      if (!state.isSpeaking) return;
-      stage.playGesture(pickTalkGesture(mood), 2.2);
-    }, 2800);
-    u.onend = () => stopAudio();
-    u.onerror = () => stopAudio();
-    window.speechSynthesis.speak(u);
-  } catch {
-    stopAudio();
-  }
 }
 
 async function speak(text, mood = "calm") {
@@ -140,18 +130,21 @@ async function speak(text, mood = "calm") {
       body: JSON.stringify({ text, mood, voice: state.settings.ttsVoice || "Kore" })
     });
     if (!res.ok) {
-      speakBrowserFallback(text, mood);
+      const errData = await res.json().catch(() => ({}));
+      const msg = errData.error || `Studio voice error (${res.status})`;
+      $("voiceTestStatus").textContent = msg;
+      showCaption(msg);
+      state.isSpeaking = false;
       return;
     }
 
     const blob = await res.blob();
+    if (activeUrl) URL.revokeObjectURL(activeUrl);
     activeUrl = URL.createObjectURL(blob);
-    const audio = new Audio(activeUrl);
-    activeAudio = audio;
+    ttsAudio.src = activeUrl;
 
-    // Direct HTML5 Audio playback avoids Web Audio micro-stutters/pauses on tablet Chrome
     const tick = () => {
-      if (!activeAudio || activeAudio.paused || activeAudio.ended) {
+      if (ttsAudio.paused || ttsAudio.ended) {
         stage.setSpeakingEnergy(0);
         return;
       }
@@ -159,20 +152,27 @@ async function speak(text, mood = "calm") {
       stage.setSpeakingEnergy(pulse);
       analyserRaf = requestAnimationFrame(tick);
     };
-    audio.addEventListener("play", () => { analyserRaf = requestAnimationFrame(tick); });
 
-    // Gentle gestures ONLY while actively talking
+    ttsAudio.onplay = () => { analyserRaf = requestAnimationFrame(tick); };
+    ttsAudio.onended = () => stopAudio();
+    ttsAudio.onerror = () => {
+      $("voiceTestStatus").textContent = "Could not play Studio TTS audio.";
+      stopAudio();
+    };
+
     talkTimer = setInterval(() => {
       if (!state.isSpeaking) return;
       stage.playGesture(pickTalkGesture(mood), 2.4);
     }, 3000);
 
-    audio.addEventListener("ended", stopAudio);
-    audio.addEventListener("error", () => speakBrowserFallback(text, mood));
     $("voiceTestStatus").textContent = `Speaking (${state.settings.ttsVoice})`;
-    await audio.play();
-  } catch {
-    speakBrowserFallback(text, mood);
+    await ttsAudio.play();
+  } catch (err) {
+    $("voiceTestStatus").textContent = err?.name === "NotAllowedError"
+      ? "Tap once on the screen so audio can play automatically."
+      : "Studio voice failed to play — tap Replay.";
+    state.isSpeaking = false;
+    stage.setSpeakingEnergy(0);
   }
 }
 
@@ -215,10 +215,7 @@ async function enableRealTimeMic() {
     return;
   }
 
-  try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === "suspended") await audioCtx.resume();
-  } catch {}
+  unlockAudioElement();
 
   $("micPromptModal").classList.add("hidden");
   micAllowed = true;
@@ -293,7 +290,8 @@ async function enableRealTimeMic() {
   try { recognition.start(); } catch {}
 }
 
-$("allowMicPopupBtn").onclick = () => enableRealTimeMic();
+window.addEventListener("pointerdown", unlockAudioElement, { once: true });
+$("allowMicPopupBtn").onclick = () => { unlockAudioElement(); enableRealTimeMic(); };
 $("skipMicPopupBtn").onclick = () => {
   $("micPromptModal").classList.add("hidden");
   setMicStatus("", "Text mode — tap below to allow mic anytime", false);
@@ -638,23 +636,58 @@ $("resetOutfitBtn").onclick = () => {
   renderWardrobe();
 };
 
-// Custom outfit upload
-$("outfitUploadInput").onchange = async (e) => {
-  const f = e.target.files?.[0];
+
+// Top, Bottoms/Pants & Built-In garment buttons
+async function handleGarmentUpload(inputEl, slot) {
+  const f = inputEl.files?.[0];
   if (!f) return;
   $("outfitUploadStatus").textContent = `Adding ${f.name}…`;
   try {
-    const added = await stage.addCustomOutfitFile(f);
+    const added = await stage.addCustomOutfitFile(f, slot);
     state.customOutfits.push(added);
-    $("outfitUploadStatus").textContent = `Added ${added.name}.`;
+    if (slot === "top") {
+      state.appearance.parts = { ...(state.appearance.parts || {}), shirt: false };
+      save(KEYS.appearance, state.appearance);
+    } else if (slot === "bottom") {
+      state.appearance.parts = { ...(state.appearance.parts || {}), shorts: false };
+      save(KEYS.appearance, state.appearance);
+    }
+    $("outfitUploadStatus").textContent = `Equipped ${added.name}.`;
     renderCustomOutfits();
     renderWardrobe();
   } catch (err) {
-    $("outfitUploadStatus").textContent = err?.message || "Could not load outfit file.";
+    $("outfitUploadStatus").textContent = err?.message || "Could not load file.";
   } finally {
-    e.target.value = "";
+    inputEl.value = "";
   }
+}
+$("topUploadInput").onchange = (e) => handleGarmentUpload(e.target, "top");
+$("bottomUploadInput").onchange = (e) => handleGarmentUpload(e.target, "bottom");
+$("outfitUploadInput").onchange = (e) => handleGarmentUpload(e.target, "outfit");
+
+$("addBuiltInTopBtn").onclick = () => {
+  try {
+    const added = stage.addBuiltInGarment("top");
+    state.customOutfits.push(added);
+    state.appearance.parts = { ...(state.appearance.parts || {}), shirt: false };
+    save(KEYS.appearance, state.appearance);
+    $("outfitUploadStatus").textContent = "Equipped Built-in Top (replaced base shirt).";
+    renderCustomOutfits();
+    renderWardrobe();
+  } catch (err) { $("outfitUploadStatus").textContent = err.message; }
 };
+$("addBuiltInPantsBtn").onclick = () => {
+  try {
+    const added = stage.addBuiltInGarment("bottom");
+    state.customOutfits.push(added);
+    state.appearance.parts = { ...(state.appearance.parts || {}), shorts: false };
+    save(KEYS.appearance, state.appearance);
+    $("outfitUploadStatus").textContent = "Equipped Built-in Pants.";
+    renderCustomOutfits();
+    renderWardrobe();
+  } catch (err) { $("outfitUploadStatus").textContent = err.message; }
+};
+
 
 // Model swap
 $("modelUploadInput").onchange = async (e) => {
