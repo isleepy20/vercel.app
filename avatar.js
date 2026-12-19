@@ -22,7 +22,7 @@ export class VTuberStage {
     this.motionEnabled = opts.motionEnabled !== false;
     this.hairOffset = {
       lift: Number(opts.hairLift ?? 0.08),
-      back: Number(opts.hairBack ?? 0.14),
+      back: Number(opts.hairBack ?? 0.28),
       side: Number(opts.hairSide ?? 0.06)
     };
 
@@ -45,10 +45,10 @@ export class VTuberStage {
     this.animator = new AnimationController();
     this.physics = new HairAndBodyPhysics({
       enabled: opts.physicsEnabled !== false,
-      stiffness: Number(opts.physicsStiffness ?? 18),
-      damping: Number(opts.physicsDamping ?? 5.2),
-      wind: Number(opts.physicsWind ?? 0.25),
-      bounce: Number(opts.physicsBounce ?? 1.0)
+      stiffness: Number(opts.physicsStiffness ?? 14),
+      damping: Number(opts.physicsDamping ?? 3.8),
+      wind: Number(opts.physicsWind ?? 0.55),
+      bounce: Number(opts.physicsBounce ?? 1.75)
     });
 
     this._initScene();
