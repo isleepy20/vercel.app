@@ -40,6 +40,7 @@ export class VTuberStage {
     this.clothMats = [];
     this.customOutfits = new Map();
     this.customOutfitSeq = 0;
+    this.bodyProfile = null;
     this.vrm = null;
     this.vrmLib = null;
     this.vrmAnimLib = null;
@@ -300,7 +301,7 @@ export class VTuberStage {
     this.scene.add(this.modelGroup);
     this.modelGroup.updateMatrixWorld(true);
 
-    // Measure exact live world anchors for Top (Ao), Bottoms (Quan), and Body so garments NEVER float behind the hair!
+    // Measure exact live world anchors & full cross-section body profile so garments fit tightly on ANY model!
     const measureGroup = (nodes) => {
       const box = new THREE.Box3();
       (nodes || []).forEach((n) => {
@@ -319,19 +320,33 @@ export class VTuberStage {
     let bodyNode = null;
     obj.traverse((c) => { if (c.isMesh && /^body($|_)/i.test(c.name || c.parent?.name || "")) bodyNode = c; });
     this.anchors = {
-      top: measureGroup(this.partGroups.shirt) || {
-        center: new THREE.Vector3(0, 1.115, 0.193),
-        size: new THREE.Vector3(0.736, 0.606, 0.290)
-      },
-      bottom: measureGroup(this.partGroups.shorts) || {
-        center: new THREE.Vector3(0, 0.943, 0.184),
-        size: new THREE.Vector3(0.334, 0.246, 0.225)
-      },
-      body: bodyNode ? measureGroup([bodyNode]) : {
-        center: new THREE.Vector3(0, 0.753, 0.189),
-        size: new THREE.Vector3(1.455, 1.463, 0.217)
-      }
+      top: measureGroup(this.partGroups.shirt) || null,
+      bottom: measureGroup(this.partGroups.shorts) || null,
+      body: bodyNode ? measureGroup([bodyNode]) : measureGroup([obj])
     };
+
+    this.bodyProfile = this._measureBodyProfile(obj);
+
+    // Populate fallback anchors from the live measured body profile when a swapped model lacks Ao/Quan names
+    if (!this.anchors.top) {
+      const z = this.bodyProfile.zones.top;
+      this.anchors.top = {
+        center: new THREE.Vector3(z.centerX, z.centerY, z.centerZ),
+        size: new THREE.Vector3(z.sleeveWidth || z.width, z.height, z.depth)
+      };
+    }
+    if (!this.anchors.bottom) {
+      const z = this.bodyProfile.zones.bottom;
+      this.anchors.bottom = {
+        center: new THREE.Vector3(z.centerX, z.centerY, z.centerZ),
+        size: new THREE.Vector3(z.width, z.height, z.depth)
+      };
+    }
+
+    // Automatically re-fit every custom garment to match the newly loaded model's exact body bounds
+    if (this.customOutfits.size > 0) {
+      this.autoFitAllOutfits();
+    }
 
     this.physics.registerParts(physicsParts);
     this.setCameraPreset("wide");
@@ -374,82 +389,572 @@ export class VTuberStage {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Body-Aware Auto-Scaling & Tight-Fit Engine
+  // Works for ANY loaded character model (.glb/.gltf/.vrm/.obj/.fbx) and ANY garment
+  // ---------------------------------------------------------------------------
+
+  _percentile(sortedArr, p) {
+    if (!sortedArr.length) return 0;
+    const idx = THREE.MathUtils.clamp(Math.floor((sortedArr.length - 1) * p), 0, sortedArr.length - 1);
+    return sortedArr[idx];
+  }
+
+  _sampleWorldVertices(root, { maxSamples = 6000, filterFn = null } = {}) {
+    root.updateMatrixWorld(true);
+    const meshes = [];
+    let totalVerts = 0;
+    root.traverse((c) => {
+      if (!c.isMesh || !c.visible || !c.geometry?.attributes?.position) return;
+      if (filterFn && !filterFn(c)) return;
+      const count = c.geometry.attributes.position.count;
+      if (count > 0) {
+        meshes.push({ mesh: c, count });
+        totalVerts += count;
+      }
+    });
+    if (totalVerts === 0) return [];
+
+    const stride = Math.max(1, Math.floor(totalVerts / maxSamples));
+    const v = new THREE.Vector3();
+    const points = [];
+    for (const { mesh, count } of meshes) {
+      const pos = mesh.geometry.attributes.position;
+      const m = mesh.matrixWorld;
+      for (let i = 0; i < count; i += stride) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(m);
+        if (Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) {
+          points.push({ x: v.x, y: v.y, z: v.z });
+        }
+      }
+    }
+    return points;
+  }
+
+  _computeRobustBounds(points, lowP = 0.02, highP = 0.98) {
+    if (!points.length) {
+      return {
+        minX: -0.1, maxX: 0.1, width: 0.2,
+        minY: 0, maxY: 0.2, height: 0.2,
+        minZ: -0.08, maxZ: 0.08, depth: 0.16,
+        centerX: 0, centerY: 0.1, centerZ: 0
+      };
+    }
+    const xs = points.map((p) => p.x).sort((a, b) => a - b);
+    const ys = points.map((p) => p.y).sort((a, b) => a - b);
+    const zs = points.map((p) => p.z).sort((a, b) => a - b);
+
+    const minX = this._percentile(xs, lowP);
+    const maxX = this._percentile(xs, highP);
+    const minY = this._percentile(ys, lowP);
+    const maxY = this._percentile(ys, highP);
+    const minZ = this._percentile(zs, lowP);
+    const maxZ = this._percentile(zs, highP);
+
+    return {
+      minX, maxX, width: Math.max(0.001, maxX - minX),
+      minY, maxY, height: Math.max(0.001, maxY - minY),
+      minZ, maxZ, depth: Math.max(0.001, maxZ - minZ),
+      centerX: (minX + maxX) * 0.5,
+      centerY: (minY + maxY) * 0.5,
+      centerZ: (minZ + maxZ) * 0.5
+    };
+  }
+
+  // Isolates the central torso/body cluster in a horizontal slice so T-pose arms do NOT inflate width!
+  _extractTorsoCoreCluster(slicePts, refCenterX, gapThreshold) {
+    if (slicePts.length < 4) return slicePts;
+    const sorted = slicePts.slice().sort((a, b) => a.x - b.x);
+    let seedIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < sorted.length; i++) {
+      const d = Math.abs(sorted[i].x - refCenterX);
+      if (d < bestDist) {
+        bestDist = d;
+        seedIdx = i;
+      }
+    }
+    let left = seedIdx;
+    while (left > 0 && sorted[left].x - sorted[left - 1].x <= gapThreshold) {
+      left -= 1;
+    }
+    let right = seedIdx;
+    while (right < sorted.length - 1 && sorted[right + 1].x - sorted[right].x <= gapThreshold) {
+      right += 1;
+    }
+    const cluster = sorted.slice(left, right + 1);
+    return cluster.length >= 4 ? cluster : sorted;
+  }
+
+  _measureBodyProfile(obj) {
+    const isExcludedMesh = (mesh) => {
+      const matName = Array.isArray(mesh.material)
+        ? mesh.material.map((m) => m?.name || "").join(" ")
+        : (mesh.material?.name || "");
+      const sem = `${mesh.parent?.name || ""} ${mesh.name || ""} ${matName}`.toLowerCase();
+      return /outline|hair|wing|headphone|bitmat|mask|gem|vong|jewelry|halo|eye_highlight/.test(sem);
+    };
+
+    const isPreferredBodyMesh = (mesh) => {
+      if (isExcludedMesh(mesh)) return false;
+      const sem = `${mesh.parent?.name || ""} ${mesh.name || ""}`.toLowerCase();
+      return /body|^body($|_)|skin|torso|base_body|avatar_body/.test(sem);
+    };
+
+    // Prefer pure skin/body meshes for exact tight sizing; fallback to all non-hair/non-accessory meshes
+    let bodyPoints = this._sampleWorldVertices(obj, {
+      maxSamples: 9000,
+      filterFn: isPreferredBodyMesh
+    });
+    let source = "body_mesh";
+    if (bodyPoints.length < 150) {
+      bodyPoints = this._sampleWorldVertices(obj, {
+        maxSamples: 9000,
+        filterFn: (m) => !isExcludedMesh(m)
+      });
+      source = "filtered_model";
+    }
+    if (bodyPoints.length < 40) {
+      bodyPoints = this._sampleWorldVertices(obj, { maxSamples: 6000 });
+      source = "full_model";
+    }
+
+    const fullBox = new THREE.Box3().setFromObject(obj);
+    const modelMinY = fullBox.isEmpty() ? 0 : fullBox.min.y;
+    const modelMaxY = fullBox.isEmpty() ? 1.75 : fullBox.max.y;
+    const modelHeight = Math.max(0.2, modelMaxY - modelMinY);
+
+    // Estimate torso midline X from the middle height band (waist/chest)
+    const midBandPts = bodyPoints.filter(
+      (p) => p.y >= modelMinY + modelHeight * 0.40 && p.y <= modelMinY + modelHeight * 0.72
+    );
+    const refXs = (midBandPts.length ? midBandPts : bodyPoints).map((p) => p.x).sort((a, b) => a - b);
+    const refCenterX = this._percentile(refXs, 0.5);
+    const gapThreshold = Math.max(0.032, modelHeight * 0.024);
+
+    // Slice the body into 48 horizontal cross-sections
+    const sliceCount = 48;
+    const sliceH = modelHeight / sliceCount;
+    const buckets = Array.from({ length: sliceCount }, () => []);
+    for (const p of bodyPoints) {
+      const idx = THREE.MathUtils.clamp(Math.floor((p.y - modelMinY) / sliceH), 0, sliceCount - 1);
+      buckets[idx].push(p);
+    }
+
+    const slices = [];
+    for (let i = 0; i < sliceCount; i++) {
+      const pts = buckets[i];
+      if (pts.length < 3) continue;
+      const y = modelMinY + (i + 0.5) * sliceH;
+      const corePts = this._extractTorsoCoreCluster(pts, refCenterX, gapThreshold);
+
+      const coreXs = corePts.map((p) => p.x).sort((a, b) => a - b);
+      const coreZs = corePts.map((p) => p.z).sort((a, b) => a - b);
+      const allXs = pts.map((p) => p.x).sort((a, b) => a - b);
+
+      const minX = this._percentile(coreXs, 0.02);
+      const maxX = this._percentile(coreXs, 0.98);
+      const minZ = this._percentile(coreZs, 0.02);
+      const maxZ = this._percentile(coreZs, 0.98);
+      const rawSpanX = this._percentile(allXs, 0.99) - this._percentile(allXs, 0.01);
+
+      slices.push({
+        y,
+        minX,
+        maxX,
+        width: Math.max(0.01, maxX - minX),
+        rawSpanX: Math.max(0.01, rawSpanX),
+        minZ,
+        maxZ,
+        depth: Math.max(0.01, maxZ - minZ),
+        centerX: (minX + maxX) * 0.5,
+        centerZ: (minZ + maxZ) * 0.5,
+        points: corePts
+      });
+    }
+
+    // Identify anatomical landmarks automatically from cross-sections
+    const inRange = (f0, f1) =>
+      slices.filter((s) => s.y >= modelMinY + modelHeight * f0 && s.y <= modelMinY + modelHeight * f1);
+
+    const chestCandidates = inRange(0.58, 0.76);
+    const chestSlice = chestCandidates.reduce(
+      (best, s) => (!best || s.depth > best.depth ? s : best),
+      null
+    );
+
+    const waistCandidates = inRange(0.48, 0.64);
+    const waistSlice = waistCandidates.reduce(
+      (best, s) => (!best || s.width * s.depth < best.width * best.depth ? s : best),
+      null
+    );
+
+    const hipCandidates = inRange(0.36, 0.54);
+    const hipSlice = hipCandidates.reduce(
+      (best, s) => (!best || s.width > best.width ? s : best),
+      null
+    );
+
+    const shoulderCandidates = inRange(0.68, 0.84);
+    const shoulderSlice = shoulderCandidates.reduce(
+      (best, s) => (!best || s.rawSpanX > best.rawSpanX ? s : best),
+      null
+    );
+
+    const chestY = chestSlice ? chestSlice.y : modelMinY + modelHeight * 0.66;
+    const waistY = waistSlice ? waistSlice.y : modelMinY + modelHeight * 0.55;
+    const hipY = hipSlice ? hipSlice.y : modelMinY + modelHeight * 0.45;
+    const shoulderY = shoulderSlice ? shoulderSlice.y : modelMinY + modelHeight * 0.75;
+
+    const getBand = (yMin, yMax) => {
+      const band = slices.filter((s) => s.y >= yMin && s.y <= yMax);
+      const use = band.length ? band : slices;
+      if (!use.length) {
+        return {
+          yMin, yMax, height: Math.max(0.1, yMax - yMin),
+          centerX: 0, centerY: (yMin + yMax) * 0.5, centerZ: 0,
+          width: 0.24, depth: 0.16, avgWidth: 0.22, avgDepth: 0.15, sleeveWidth: 0.72,
+          minX: -0.12, maxX: 0.12, minZ: -0.08, maxZ: 0.08
+        };
+      }
+      const widths = use.map((s) => s.width).sort((a, b) => a - b);
+      const depths = use.map((s) => s.depth).sort((a, b) => a - b);
+      const cXs = use.map((s) => s.centerX).sort((a, b) => a - b);
+      const cZs = use.map((s) => s.centerZ).sort((a, b) => a - b);
+      const rawSpans = use.map((s) => s.rawSpanX).sort((a, b) => a - b);
+      const minX = Math.min(...use.map((s) => s.minX));
+      const maxX = Math.max(...use.map((s) => s.maxX));
+      const minZ = Math.min(...use.map((s) => s.minZ));
+      const maxZ = Math.max(...use.map((s) => s.maxZ));
+
+      return {
+        yMin,
+        yMax,
+        height: Math.max(0.06, yMax - yMin),
+        centerX: this._percentile(cXs, 0.5),
+        centerY: (yMin + yMax) * 0.5,
+        centerZ: this._percentile(cZs, 0.5),
+        width: this._percentile(widths, 0.92),
+        depth: this._percentile(depths, 0.92),
+        avgWidth: widths.reduce((a, b) => a + b, 0) / widths.length,
+        avgDepth: depths.reduce((a, b) => a + b, 0) / depths.length,
+        sleeveWidth: this._percentile(rawSpans, 0.90),
+        minX,
+        maxX,
+        minZ,
+        maxZ
+      };
+    };
+
+    const chestBand = getBand(
+      Math.max(waistY, chestY - modelHeight * 0.065),
+      Math.min(shoulderY, chestY + modelHeight * 0.065)
+    );
+    const topBand = getBand(waistY - modelHeight * 0.02, Math.max(shoulderY, chestY + modelHeight * 0.08));
+    const bottomBand = getBand(Math.max(modelMinY + modelHeight * 0.08, hipY - modelHeight * 0.28), waistY + modelHeight * 0.03);
+    const hipBand = getBand(Math.max(modelMinY + modelHeight * 0.25, hipY - modelHeight * 0.09), waistY + modelHeight * 0.025);
+    const outfitBand = getBand(hipY - modelHeight * 0.08, Math.max(shoulderY, chestY + modelHeight * 0.08));
+
+    return {
+      source,
+      modelMinY,
+      modelMaxY,
+      modelHeight,
+      refCenterX,
+      landmarks: { shoulderY, chestY, waistY, hipY },
+      slices,
+      points: bodyPoints,
+      zones: {
+        chest: chestBand,
+        top: topBand,
+        bottom: bottomBand,
+        hips: hipBand,
+        outfit: outfitBand
+      },
+      // Strict per-model maximum fit dimensions so garments can NEVER spawn oversized or floating
+      maxBounds: {
+        chest: { width: chestBand.width * 1.09, depth: chestBand.depth * 1.09, height: Math.max(chestBand.height * 1.22, modelHeight * 0.14) },
+        top: { width: topBand.width * 1.12, depth: topBand.depth * 1.12, height: topBand.height * 1.15, sleeveWidth: topBand.sleeveWidth * 1.04 },
+        hips: { width: hipBand.width * 1.10, depth: hipBand.depth * 1.10, height: Math.max(hipBand.height * 1.18, modelHeight * 0.16) },
+        bottom: { width: hipBand.width * 1.12, depth: hipBand.depth * 1.12, height: bottomBand.height * 1.05 },
+        outfit: { width: outfitBand.width * 1.14, depth: outfitBand.depth * 1.14, height: outfitBand.height * 1.12, sleeveWidth: topBand.sleeveWidth * 1.04 }
+      }
+    };
+  }
+
+  _getBodyBandStats(yMin, yMax) {
+    const bp = this.bodyProfile;
+    if (!bp || !bp.slices.length) return null;
+    const band = bp.slices.filter((s) => s.y >= yMin && s.y <= yMax);
+    const use = band.length ? band : bp.slices;
+    const widths = use.map((s) => s.width).sort((a, b) => a - b);
+    const depths = use.map((s) => s.depth).sort((a, b) => a - b);
+    const cXs = use.map((s) => s.centerX).sort((a, b) => a - b);
+    const cZs = use.map((s) => s.centerZ).sort((a, b) => a - b);
+    return {
+      width: this._percentile(widths, 0.90),
+      depth: this._percentile(depths, 0.90),
+      centerX: this._percentile(cXs, 0.5),
+      centerZ: this._percentile(cZs, 0.5),
+      slices: use
+    };
+  }
+
+  _computeGarmentAutoFit(garmentRoot, slot = "outfit") {
+    const bp = this.bodyProfile || (this.modelGroup ? this._measureBodyProfile(this.modelGroup) : null);
+    if (!bp) {
+      return {
+        scaleVec: new THREE.Vector3(1, 1, 1),
+        pos: new THREE.Vector3(0, 1.0, 0),
+        zoneKey: slot,
+        clearancePct: 3,
+        fitDims: { width: 0, depth: 0, height: 0 },
+        maxDims: { width: 0, depth: 0, height: 0 }
+      };
+    }
+
+    // Extract garment vertices in its local/wrapper frame
+    const rawPts = this._sampleWorldVertices(garmentRoot, { maxSamples: 5000 });
+    const core = this._computeRobustBounds(rawPts, 0.02, 0.98);
+    const gW = core.width;
+    const gH = core.height;
+    const gD = core.depth;
+    const aspectWH = gW / gH;
+
+    // Detect garment shape automatically so bras, crop tops, briefs, skirts, shirts, and dresses all land in the right zone!
+    const upperPts = rawPts.filter((p) => p.y >= core.centerY);
+    const lowerPts = rawPts.filter((p) => p.y < core.centerY);
+    const upperW = upperPts.length > 8 ? this._computeRobustBounds(upperPts, 0.03, 0.97).width : gW;
+    const lowerW = lowerPts.length > 8 ? this._computeRobustBounds(lowerPts, 0.03, 0.97).width : gW;
+    const hasSleeves = aspectWH > 1.42 && upperW > lowerW * 1.18;
+
+    const isCompactTop = (slot === "top" || slot === "outfit") && !hasSleeves && aspectWH > 1.15 && gH < gW * 0.85;
+    const isShortBottom = slot === "bottom" && gH < gW * 0.82;
+
+    let zoneKey = "outfit";
+    let targetZone = bp.zones.outfit;
+    let maxZone = bp.maxBounds.outfit;
+    let clearance = 0.035; // 3.5% tight clearance outside skin
+
+    if (isCompactTop) {
+      zoneKey = "chest";
+      targetZone = bp.zones.chest;
+      maxZone = bp.maxBounds.chest;
+      clearance = 0.025; // super snug on chest/bra/crop-top
+    } else if (slot === "top") {
+      zoneKey = "top";
+      targetZone = bp.zones.top;
+      maxZone = bp.maxBounds.top;
+      clearance = 0.04;
+    } else if (isShortBottom) {
+      zoneKey = "hips";
+      targetZone = bp.zones.hips;
+      maxZone = bp.maxBounds.hips;
+      clearance = 0.025; // super snug on waist/hips
+    } else if (slot === "bottom") {
+      zoneKey = "bottom";
+      targetZone = bp.zones.bottom;
+      maxZone = bp.maxBounds.bottom;
+      clearance = 0.035;
+    }
+
+    // Target body width & depth for this garment
+    const useSleeveWidth = hasSleeves && (targetZone.sleeveWidth || 0) > targetZone.width * 1.35;
+    const targetW = useSleeveWidth ? targetZone.sleeveWidth : targetZone.width;
+    const targetD = targetZone.depth;
+
+    // Independent X/Y/Z auto-scaling so garments with mismatched proportions fit tightly without floating!
+    let sx = (targetW * (1 + clearance)) / gW;
+    let sz = (targetD * (1 + clearance)) / gD;
+
+    // Keep height natural relative to X/Z scale, clamped to the model's exact zone height limit
+    let sy = Math.min(sx, sz);
+    const scaledH = gH * sy;
+    if (scaledH > maxZone.height) {
+      sy = maxZone.height / gH;
+    } else if (isCompactTop && scaledH < targetZone.height * 0.45) {
+      sy = Math.min(maxZone.height / gH, (targetZone.height * 0.65) / gH);
+    }
+
+    // Hard-clamp X and Z to the model's computed maximum size for this specific zone
+    const maxWAllowed = useSleeveWidth ? (maxZone.sleeveWidth || targetW * 1.04) : maxZone.width;
+    sx = Math.min(sx, maxWAllowed / gW);
+    sz = Math.min(sz, maxZone.depth / gD);
+
+    // Prevent extreme distortion on unusually shaped meshes while still guaranteeing no oversized floating
+    const minValid = 0.005;
+    sx = Math.max(minValid, sx);
+    sy = Math.max(minValid, sy);
+    sz = Math.max(minValid, sz);
+
+    // Align garment's robust CORE center (NOT skewed bounding-box center!) directly onto the body zone center
+    let targetX = targetZone.centerX;
+    let targetY = targetZone.centerY;
+    let targetZ = targetZone.centerZ;
+
+    if (slot === "bottom") {
+      // Anchor top edge of bottoms to the model's waist line so waistbands never drop behind/below the hips
+      const waistTopY = bp.landmarks.waistY + bp.modelHeight * 0.015;
+      targetY = waistTopY - (gH * sy) * 0.5;
+    } else if (isCompactTop) {
+      targetY = bp.landmarks.chestY;
+    } else if (slot === "top") {
+      const shoulderTopY = bp.landmarks.shoulderY + bp.modelHeight * 0.01;
+      targetY = shoulderTopY - (gH * sy) * 0.5;
+    }
+
+    // Iterative surface-tightness refinement using actual body slices in the garment's final vertical span
+    const finalYMin = targetY - (gH * sy) * 0.5;
+    const finalYMax = targetY + (gH * sy) * 0.5;
+    const bandStats = this._getBodyBandStats(finalYMin, finalYMax);
+
+    if (bandStats && !useSleeveWidth) {
+      const desiredW = Math.min(maxWAllowed, bandStats.width * (1 + clearance));
+      const desiredD = Math.min(maxZone.depth, bandStats.depth * (1 + clearance));
+      sx = Math.max(minValid, Math.min(maxWAllowed / gW, desiredW / gW));
+      sz = Math.max(minValid, Math.min(maxZone.depth / gD, desiredD / gD));
+      targetX = bandStats.centerX;
+      targetZ = bandStats.centerZ;
+    }
+
+    // Secondary Z-balance & front/back tightness pass on torso garments
+    if (!useSleeveWidth && bandStats && rawPts.length >= 12) {
+      const coreYs = rawPts.map((p) => p.y - core.centerY);
+      const localMinY = -gH * 0.45;
+      const localMaxY = gH * 0.45;
+      let gFrontMax = -Infinity;
+      let gBackMin = Infinity;
+      for (let i = 0; i < rawPts.length; i++) {
+        if (coreYs[i] >= localMinY && coreYs[i] <= localMaxY) {
+          const z = (rawPts[i].z - core.centerZ) * sz + targetZ;
+          if (z > gFrontMax) gFrontMax = z;
+          if (z < gBackMin) gBackMin = z;
+        }
+      }
+      if (Number.isFinite(gFrontMax) && Number.isFinite(gBackMin)) {
+        const garmentMidZ = (gFrontMax + gBackMin) * 0.5;
+        targetZ += (bandStats.centerZ - garmentMidZ) * 0.85;
+      }
+    }
+
+    return {
+      scaleVec: new THREE.Vector3(sx, sy, sz),
+      pos: new THREE.Vector3(targetX, targetY, targetZ),
+      coreCenter: new THREE.Vector3(core.centerX, core.centerY, core.centerZ),
+      zoneKey,
+      clearancePct: Math.round(clearance * 100),
+      fitDims: {
+        width: Number((gW * sx).toFixed(3)),
+        depth: Number((gD * sz).toFixed(3)),
+        height: Number((gH * sy).toFixed(3))
+      },
+      maxDims: {
+        width: Number(maxWAllowed.toFixed(3)),
+        depth: Number(maxZone.depth.toFixed(3)),
+        height: Number(maxZone.height.toFixed(3))
+      }
+    };
+  }
+
+  getModelFitSummary() {
+    const bp = this.bodyProfile;
+    if (!bp) return null;
+    const t = bp.zones.top;
+    const h = bp.zones.hips;
+    return {
+      source: bp.source,
+      height: Number(bp.modelHeight.toFixed(2)),
+      chestW: Number(bp.zones.chest.width.toFixed(2)),
+      chestD: Number(bp.zones.chest.depth.toFixed(2)),
+      waistW: Number(t.avgWidth.toFixed(2)),
+      hipW: Number(h.width.toFixed(2)),
+      hipD: Number(h.depth.toFixed(2))
+    };
+  }
+
   addBuiltInGarment(slot = "top") {
     if (!this.modelGroup) throw new Error("Wait for the base model to finish loading first.");
-    const a = this.anchors || {
-      top: { center: new THREE.Vector3(0, 1.115, 0.193), size: new THREE.Vector3(0.736, 0.606, 0.290) },
-      bottom: { center: new THREE.Vector3(0, 0.943, 0.184), size: new THREE.Vector3(0.334, 0.246, 0.225) },
-      body: { center: new THREE.Vector3(0, 0.753, 0.189), size: new THREE.Vector3(1.455, 1.463, 0.217) }
-    };
+    const bp = this.bodyProfile || this._measureBodyProfile(this.modelGroup);
+    const t = bp.zones.top;
+    const h = bp.zones.hips;
+    const b = bp.zones.bottom;
     const group = new THREE.Group();
 
     if (slot === "top") {
-      // Exact coordinate fit over Ao (torso center z = +0.193, NOT z = 0!)
       const mat = new THREE.MeshBasicMaterial({ color: 0xf472b6, side: THREE.DoubleSide, toneMapped: false });
-      const bodyW = a.bottom.size.x * 0.96;
-      const topH = a.top.size.y * 0.80;
-      const topD = a.top.size.z * 0.84;
+      const bodyW = t.width * 1.04;
+      const topH = t.height * 0.94;
+      const topD = t.depth * 1.04;
 
-      const torso = new THREE.Mesh(new THREE.CylinderGeometry(bodyW * 0.44, bodyW * 0.50, topH, 28), mat);
-      torso.scale.set(1.0, 1.0, topD / bodyW);
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(bodyW * 0.46, bodyW * 0.49, topH, 28), mat);
+      torso.scale.set(1.0, 1.0, topD / Math.max(0.01, bodyW));
       group.add(torso);
 
-      // Matching T-pose short sleeves aligned cleanly at shoulder height
-      const sleeveLen = a.top.size.x * 0.30;
-      const sleeveRad = 0.068;
-      const sleeveGeo = new THREE.CylinderGeometry(sleeveRad, sleeveRad * 0.92, sleeveLen, 18);
+      const sleeveLen = Math.max(0.10, (t.sleeveWidth - bodyW) * 0.36);
+      const sleeveRad = Math.max(0.042, topD * 0.34);
+      const sleeveGeo = new THREE.CylinderGeometry(sleeveRad, sleeveRad * 0.90, sleeveLen, 18);
       const sleeveL = new THREE.Mesh(sleeveGeo, mat);
       sleeveL.rotation.z = Math.PI / 2;
-      sleeveL.position.set(bodyW * 0.50 + sleeveLen * 0.34, topH * 0.30, 0);
+      sleeveL.position.set(bodyW * 0.48 + sleeveLen * 0.38, topH * 0.32, 0);
       const sleeveR = sleeveL.clone();
       sleeveR.position.x = -sleeveL.position.x;
       group.add(sleeveL, sleeveR);
 
-      group.position.set(a.top.center.x, a.top.center.y + 0.05, a.top.center.z);
+      group.position.set(t.centerX, t.centerY, t.centerZ);
     } else {
-      // Exact coordinate fit over Quan + legs (center z = +0.184, running straight down both legs!)
       const mat = new THREE.MeshBasicMaterial({ color: 0x334155, side: THREE.DoubleSide, toneMapped: false });
-      const hipW = a.bottom.size.x * 1.02;
-      const hipD = a.bottom.size.z * 1.02;
-      const waistY = a.bottom.center.y + 0.03;
+      const hipW = h.width * 1.04;
+      const hipD = h.depth * 1.04;
+      const waistY = bp.landmarks.waistY;
 
-      const waist = new THREE.Mesh(new THREE.CylinderGeometry(hipW * 0.48, hipW * 0.50, a.bottom.size.y * 0.65, 26), mat);
-      waist.scale.set(1.0, 1.0, hipD / hipW);
+      const waist = new THREE.Mesh(new THREE.CylinderGeometry(hipW * 0.47, hipW * 0.50, Math.max(0.12, h.height * 0.78), 26), mat);
+      waist.scale.set(1.0, 1.0, hipD / Math.max(0.01, hipW));
       waist.position.set(0, 0.25, 0);
 
-      const legLen = Math.max(0.56, a.bottom.center.y - 0.14);
-      const legGeo = new THREE.CylinderGeometry(hipW * 0.24, hipW * 0.17, legLen, 20);
+      const legLen = Math.max(0.45, waistY - bp.modelMinY - bp.modelHeight * 0.14);
+      const legGeo = new THREE.CylinderGeometry(hipW * 0.23, hipW * 0.16, legLen, 20);
       const legL = new THREE.Mesh(legGeo, mat);
-      legL.position.set(hipW * 0.24, 0.25 - legLen * 0.5, 0.01);
+      legL.position.set(hipW * 0.23, 0.25 - legLen * 0.5, 0.01);
       const legR = legL.clone();
       legR.position.x = -legL.position.x;
 
       group.add(waist, legL, legR);
-      group.position.set(a.bottom.center.x, waistY - 0.25, a.bottom.center.z);
+      group.position.set(b.centerX, waistY - 0.25, b.centerZ);
     }
 
+    const baseScaleVec = new THREE.Vector3(1, 1, 1);
     this.customOutfitRoot.add(group);
     const id = `outfit_${++this.customOutfitSeq}`;
     const entry = {
       id,
-      name: slot === "top" ? "Built-in Top (Exact Fit)" : "Built-in Pants (Exact Fit)",
+      name: slot === "top" ? "Built-in Top (Auto-Fit)" : "Built-in Pants (Auto-Fit)",
       ext: slot.toUpperCase(),
       slot,
+      rawObject: group,
       obj: group,
       baseScale: 1.0,
+      baseScaleVec,
       scale: 1.0,
       posX: group.position.x,
       posY: group.position.y,
       posZ: group.position.z,
       rotY: 0,
-      visible: true
+      visible: true,
+      fitInfo: {
+        zoneKey: slot === "top" ? "top" : "bottom",
+        clearancePct: 4,
+        fitDims: slot === "top"
+          ? { width: Number((t.width * 1.04).toFixed(3)), depth: Number((t.depth * 1.04).toFixed(3)), height: Number((t.height * 0.94).toFixed(3)) }
+          : { width: Number((h.width * 1.04).toFixed(3)), depth: Number((h.depth * 1.04).toFixed(3)), height: Number((b.height).toFixed(3)) }
+      }
     };
     this.customOutfits.set(id, entry);
     if (slot === "top") this.setPartVisible("shirt", false);
     if (slot === "bottom") this.setPartVisible("shorts", false);
     return {
       id: entry.id, name: entry.name, ext: entry.ext, slot,
-      scale: entry.scale, posX: entry.posX, posY: entry.posY, posZ: entry.posZ, rotY: entry.rotY, visible: true
+      scale: entry.scale, posX: entry.posX, posY: entry.posY, posZ: entry.posZ, rotY: entry.rotY,
+      visible: true, fitInfo: entry.fitInfo
     };
   }
 
@@ -469,8 +974,8 @@ export class VTuberStage {
     let displayName = file.name;
     if (isFullCharacter && (slot === "top" || slot === "bottom")) {
       const regex = slot === "top"
-        ? /\bao\b|^ao($|_)|shirt|top|hoodie|jacket|sweater|dress|vest/i
-        : /\bquan\b|^quan($|_)|pant|short|skirt|jean|bottom|trouser|underwear|panty/i;
+        ? /ao|^ao($|_)|shirt|top|hoodie|jacket|sweater|dress|vest|bra|corset|camisole/i
+        : /quan|^quan($|_)|pant|short|skirt|jean|bottom|trouser|underwear|panty|brief/i;
       let matched = 0;
       allMeshes.forEach((c) => {
         const s = `${c.parent?.name || ""} ${c.name || ""}`;
@@ -498,88 +1003,48 @@ export class VTuberStage {
       }
     });
 
-    const box = new THREE.Box3();
-    object.updateMatrixWorld(true);
-    object.traverse((c) => {
-      if (c.isMesh && c.visible) {
-        const b = new THREE.Box3().setFromObject(c);
-        if (!b.isEmpty()) box.union(b);
-      }
-    });
-    if (box.isEmpty()) box.setFromObject(object);
-    const size = new THREE.Vector3();
-    const center = new THREE.Vector3();
-    box.getSize(size);
-    box.getCenter(center);
-
-    const a = this.anchors || {
-      top: { center: new THREE.Vector3(0, 1.115, 0.193), size: new THREE.Vector3(0.736, 0.606, 0.290) },
-      bottom: { center: new THREE.Vector3(0, 0.943, 0.184), size: new THREE.Vector3(0.334, 0.246, 0.225) },
-      body: { center: new THREE.Vector3(0, 0.753, 0.189), size: new THREE.Vector3(1.455, 1.463, 0.217) }
-    };
-
-    // Exact waist-driven auto-sizing so both Top & Bottom match the character's true waist size
-    const waistW = Math.max(a.bottom.size.x, 0.2);
-    const waistD = Math.max(a.bottom.size.z, 0.12);
-    const rawW = Math.max(size.x, 0.001);
-    const rawH = Math.max(size.y, 0.001);
-    const rawD = Math.max(size.z, 0.001);
-
-    let baseScale = 1.0;
-    let targetX = a.bottom.center.x;
-    let targetY = a.top.center.y;
-    let targetZ = a.bottom.center.z;
-
-    if (slot === "bottom") {
-      // Scale bottoms to match exact character waist width (+3% clearance so it wraps cleanly outside)
-      baseScale = (waistW * 1.03) / rawW;
-      const scaledH = rawH * baseScale;
-      const waistTopY = a.bottom.center.y + a.bottom.size.y * 0.5;
-      targetY = waistTopY - scaledH * 0.5;
-      targetZ = a.bottom.center.z;
-    } else if (slot === "top") {
-      // If wide T-pose sleeves are included (aspect > 1.45), match shoulder span; else match exact waist width (+8% ease)
-      const aspect = rawW / rawH;
-      baseScale = aspect > 1.45
-        ? (a.top.size.x * 1.02) / rawW
-        : (waistW * 1.08) / rawW;
-      targetY = a.top.center.y;
-      targetZ = a.top.center.z;
-    } else {
-      baseScale = (waistW * 1.1) / Math.min(rawW, Math.max(rawD, waistD));
-      targetY = a.top.center.y;
-      targetZ = a.top.center.z;
-    }
+    // Compute exact model-specific auto-fit transform (independent X/Y/Z scaling + core centering + max-size clamp)
+    const fit = this._computeGarmentAutoFit(object, slot);
 
     const wrapper = new THREE.Group();
-    object.position.sub(center);
+    object.position.sub(fit.coreCenter);
     wrapper.add(object);
-    wrapper.scale.setScalar(baseScale);
-    wrapper.position.set(targetX, targetY, targetZ);
+    wrapper.scale.copy(fit.scaleVec);
+    wrapper.position.copy(fit.pos);
 
     this.customOutfitRoot.add(wrapper);
 
+    const avgScale = (fit.scaleVec.x + fit.scaleVec.y + fit.scaleVec.z) / 3;
     const id = `outfit_${++this.customOutfitSeq}`;
     const entry = {
       id,
       name: displayName,
       ext: ext.toUpperCase(),
       slot,
+      rawObject: object,
       obj: wrapper,
-      baseScale,
+      baseScale: avgScale,
+      baseScaleVec: fit.scaleVec.clone(),
       scale: 1.0,
-      posX: targetX,
-      posY: targetY,
-      posZ: targetZ,
+      posX: fit.pos.x,
+      posY: fit.pos.y,
+      posZ: fit.pos.z,
       rotY: 0,
-      visible: true
+      visible: true,
+      fitInfo: {
+        zoneKey: fit.zoneKey,
+        clearancePct: fit.clearancePct,
+        fitDims: fit.fitDims,
+        maxDims: fit.maxDims
+      }
     };
     this.customOutfits.set(id, entry);
     if (slot === "top") this.setPartVisible("shirt", false);
     if (slot === "bottom") this.setPartVisible("shorts", false);
     return {
       id: entry.id, name: entry.name, ext: entry.ext, slot,
-      scale: entry.scale, posX: entry.posX, posY: entry.posY, posZ: entry.posZ, rotY: entry.rotY, visible: true
+      scale: entry.scale, posX: entry.posX, posY: entry.posY, posZ: entry.posZ, rotY: entry.rotY,
+      visible: true, fitInfo: entry.fitInfo
     };
   }
 
@@ -593,35 +1058,84 @@ export class VTuberStage {
   updateCustomOutfitTransform(id, { scale, posX, posY, posZ, rotY }) {
     const entry = this.customOutfits.get(id);
     if (!entry) return;
-    if (typeof scale === "number") { entry.scale = scale; entry.obj.scale.setScalar(entry.baseScale * scale); }
+    if (typeof scale === "number") {
+      entry.scale = scale;
+      const bv = entry.baseScaleVec || new THREE.Vector3(entry.baseScale, entry.baseScale, entry.baseScale);
+      entry.obj.scale.set(bv.x * scale, bv.y * scale, bv.z * scale);
+    }
     if (typeof posX === "number") { entry.posX = posX; entry.obj.position.x = posX; }
     if (typeof posY === "number") { entry.posY = posY; entry.obj.position.y = posY; }
     if (typeof posZ === "number") { entry.posZ = posZ; entry.obj.position.z = posZ; }
     if (typeof rotY === "number") { entry.rotY = rotY; entry.obj.rotation.y = rotY * (Math.PI / 180); }
   }
 
-  autoFitOutfitToWaist(id) {
+  autoFitOutfit(id) {
     const entry = this.customOutfits.get(id);
-    if (!entry) return null;
-    entry.scale = 1.0;
-    entry.rotY = 0;
-    entry.obj.scale.setScalar(entry.baseScale);
-    entry.obj.rotation.y = 0;
-    const a = this.anchors;
-    if (a) {
-      entry.posX = a.bottom.center.x;
-      entry.posZ = entry.slot === "top" ? a.top.center.z : a.bottom.center.z;
-      if (entry.slot === "bottom") {
-        const b = new THREE.Box3().setFromObject(entry.obj);
-        const h = b.max.y - b.min.y;
-        const waistTopY = a.bottom.center.y + a.bottom.size.y * 0.5;
-        entry.posY = waistTopY - h * 0.5;
-      } else {
-        entry.posY = a.top.center.y;
-      }
+    if (!entry || !this.bodyProfile) return null;
+
+    // Reset rawObject position briefly to measure clean unscaled bounds
+    if (entry.rawObject && entry.rawObject !== entry.obj) {
+      entry.obj.scale.set(1, 1, 1);
+      entry.obj.position.set(0, 0, 0);
+      entry.obj.rotation.set(0, 0, 0);
+      entry.rawObject.position.set(0, 0, 0);
+      entry.obj.updateMatrixWorld(true);
+
+      const fit = this._computeGarmentAutoFit(entry.rawObject, entry.slot);
+      entry.rawObject.position.sub(fit.coreCenter);
+      entry.baseScaleVec = fit.scaleVec.clone();
+      entry.baseScale = (fit.scaleVec.x + fit.scaleVec.y + fit.scaleVec.z) / 3;
+      entry.scale = 1.0;
+      entry.rotY = 0;
+      entry.posX = fit.pos.x;
+      entry.posY = fit.pos.y;
+      entry.posZ = fit.pos.z;
+      entry.fitInfo = {
+        zoneKey: fit.zoneKey,
+        clearancePct: fit.clearancePct,
+        fitDims: fit.fitDims,
+        maxDims: fit.maxDims
+      };
+
+      entry.obj.scale.copy(entry.baseScaleVec);
       entry.obj.position.set(entry.posX, entry.posY, entry.posZ);
+      entry.obj.rotation.y = 0;
+    } else {
+      // Built-in procedural garment: re-center cleanly onto current model zone
+      const bp = this.bodyProfile;
+      const z = entry.slot === "top" ? bp.zones.top : bp.zones.bottom;
+      entry.scale = 1.0;
+      entry.rotY = 0;
+      entry.posX = z.centerX;
+      entry.posY = entry.slot === "top" ? z.centerY : bp.landmarks.waistY - 0.25;
+      entry.posZ = z.centerZ;
+      entry.obj.scale.set(1, 1, 1);
+      entry.obj.position.set(entry.posX, entry.posY, entry.posZ);
+      entry.obj.rotation.y = 0;
     }
-    return { scale: entry.scale, posX: entry.posX, posY: entry.posY, posZ: entry.posZ, rotY: entry.rotY };
+
+    return {
+      scale: entry.scale,
+      posX: entry.posX,
+      posY: entry.posY,
+      posZ: entry.posZ,
+      rotY: entry.rotY,
+      fitInfo: entry.fitInfo
+    };
+  }
+
+  autoFitAllOutfits() {
+    const results = [];
+    this.customOutfits.forEach((_entry, id) => {
+      const updated = this.autoFitOutfit(id);
+      if (updated) results.push({ id, ...updated });
+    });
+    return results;
+  }
+
+  // Backward-compatible alias
+  autoFitOutfitToWaist(id) {
+    return this.autoFitOutfit(id);
   }
 
   deleteCustomOutfit(id) {

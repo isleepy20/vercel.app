@@ -69,11 +69,24 @@ const stage = new VTuberStage($("avatarCanvas"), {
     if (text) $("loaderText").textContent = text;
     if (error) $("uploadStatus").textContent = error;
     else if (label) {
-      $("uploadStatus").textContent = isVrm ? `Rigged VRM: ${label}` : `Loaded: ${label}`;
+      const summary = stage.getModelFitSummary?.();
+      const fitNote = summary
+        ? ` · Fit bounds H:${summary.height} Chest:${summary.chestW}×${summary.chestD} Hip:${summary.hipW}×${summary.hipD}`
+        : "";
+      $("uploadStatus").textContent = (isVrm ? `Rigged VRM: ${label}` : `Loaded: ${label}`) + fitNote;
       Object.entries(state.appearance.parts || {}).forEach(([k, v]) => {
         if (v === false) stage.setPartVisible(k, false);
       });
       stage.setOutfitTint(state.appearance.outfitTint || "#ffffff");
+      // Sync UI sliders if custom outfits were auto-re-fitted to the new model
+      if (state.customOutfits.length > 0) {
+        const refitted = stage.autoFitAllOutfits?.() || [];
+        refitted.forEach((r) => {
+          const item = state.customOutfits.find((x) => x.id === r.id);
+          if (item) Object.assign(item, r);
+        });
+        renderCustomOutfits();
+      }
     }
   }
 });
@@ -471,11 +484,15 @@ function renderCustomOutfits() {
       renderWardrobe();
     };
     const fitBtn = document.createElement("button");
-    fitBtn.type = "button"; fitBtn.className = "btn-add"; fitBtn.textContent = "Fit Waist";
+    fitBtn.type = "button"; fitBtn.className = "btn-add"; fitBtn.textContent = "Auto-Fit";
     fitBtn.onclick = () => {
-      const updated = stage.autoFitOutfitToWaist(o.id);
+      const updated = stage.autoFitOutfit ? stage.autoFitOutfit(o.id) : stage.autoFitOutfitToWaist(o.id);
       if (updated) Object.assign(o, updated);
-      $("outfitUploadStatus").textContent = `Auto-fitted ${o.name} to exact waist size.`;
+      const dims = o.fitInfo?.fitDims;
+      const zone = o.fitInfo?.zoneKey || o.slot || "body";
+      $("outfitUploadStatus").textContent = dims
+        ? `Auto-fitted ${o.name} tightly to ${zone} (W ${dims.width} · D ${dims.depth} · H ${dims.height}).`
+        : `Auto-fitted ${o.name} to exact model size.`;
       renderCustomOutfits();
     };
     actions.append(addBtn, remBtn, fitBtn);
@@ -498,7 +515,18 @@ function renderCustomOutfits() {
       mk("Rotate°", "-180", "180", "5", o.rotY || 0, (v) => { o.rotY = v; stage.updateCustomOutfitTransform(o.id, { rotY: v }); })
     );
 
-    card.append(head, actions, sliders);
+    const metaInfo = document.createElement("span");
+    metaInfo.className = "helper-copy";
+    if (o.fitInfo?.fitDims) {
+      const d = o.fitInfo.fitDims;
+      const m = o.fitInfo.maxDims;
+      metaInfo.textContent = m
+        ? `Auto-fit (${o.fitInfo.zoneKey}): ${d.width}×${d.depth}×${d.height} (max ${m.width}×${m.depth})`
+        : `Auto-fit (${o.fitInfo.zoneKey}): ${d.width}×${d.depth}×${d.height}`;
+    } else {
+      metaInfo.textContent = "Auto-fit ready";
+    }
+    card.append(head, metaInfo, actions, sliders);
     list.appendChild(card);
   });
 }
@@ -661,7 +689,10 @@ async function handleGarmentUpload(inputEl, slot) {
       state.appearance.parts = { ...(state.appearance.parts || {}), shorts: false };
       save(KEYS.appearance, state.appearance);
     }
-    $("outfitUploadStatus").textContent = `Equipped ${added.name}.`;
+    const d = added.fitInfo?.fitDims;
+    $("outfitUploadStatus").textContent = d
+      ? `Equipped ${added.name} · auto-fitted to ${added.fitInfo.zoneKey} (W ${d.width} · D ${d.depth} · H ${d.height}).`
+      : `Equipped ${added.name}.`;
     renderCustomOutfits();
     renderWardrobe();
   } catch (err) {
