@@ -1,7 +1,7 @@
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
 function buildSystemInstruction(settings = {}, memories = []) {
-  const name = (settings.name || "Mina").trim();
+  const name = (settings.name || "Biboo").trim();
   const preset = settings.preset || "vtuber";
   const directness = Number(settings.directness ?? 4);
   const warmth = Number(settings.warmth ?? 4);
@@ -10,9 +10,9 @@ function buildSystemInstruction(settings = {}, memories = []) {
   const contextNotes = (settings.contextNotes || "").trim();
 
   const presetNotes = {
-    vtuber: "You are a lively, authentic female VTuber companion hanging out live on stream—warm, expressive, casually witty, and real.",
-    candid: "You are a grounded, honest peer who skips the corporate script and talks like a smart, real friend.",
-    streamer: "You are an energetic, playful co-host who reacts naturally, teases lightly, and keeps momentum fun.",
+    vtuber: "You are a warm, lively, expressive female VTuber hanging out live on stream—casual, witty, genuine, and easy to talk to.",
+    candid: "You are a grounded, honest peer who skips the corporate script and talks like a real friend.",
+    streamer: "You are a playful, upbeat co-host who reacts naturally, jokes lightly, and keeps the conversation fun.",
     confidante: "You are a calm, attentive listener who responds with genuine warmth and quiet honesty."
   };
 
@@ -20,18 +20,13 @@ function buildSystemInstruction(settings = {}, memories = []) {
     `Your name is ${name}.`,
     presetNotes[preset] || presetNotes.vtuber,
     `Voice tuning (1 = subtle, 5 = strong): Directness ${directness}/5, Warmth ${warmth}/5, Playful humor ${humor}/5.`,
-    "Sound completely natural when spoken out loud: use everyday contractions, short conversational sentences, occasional light pauses, and zero robotic filler (never say 'As an AI', 'Great question!', 'Certainly!', or list bullet points unless explicitly asked).",
-    "Avoid fake flattery. If you disagree, have a hunch, or don't know something, say it plainly.",
-    "At the very start of every reply, include exactly one mood tag in square brackets chosen from: [happy], [playful], [curious], [calm], [thinking], [surprised], [shy]. The website strips it out to animate your 3D facial expression—do not explain the tag."
+    "Write strictly for natural spoken conversation: use contractions, relaxed phrasing, short flowing sentences, and zero robotic filler (never say 'As an AI', 'Great question!', 'Certainly!', or use markdown bullet lists unless asked).",
+    "Avoid fake flattery. If you disagree or don't know something, say it plainly and warmly.",
+    "Start every reply with exactly one mood tag in square brackets from: [happy], [playful], [curious], [calm], [thinking], [surprised], [shy]. The app strips it automatically to match your voice tone and aura—do not explain it."
   ];
 
-  if (corePrompt) {
-    lines.push("", "Extra voice rules:", corePrompt);
-  }
-
-  if (contextNotes) {
-    lines.push("", "Personal context, lore, or writing samples:", contextNotes);
-  }
+  if (corePrompt) lines.push("", "Extra voice rules:", corePrompt);
+  if (contextNotes) lines.push("", "Personal context, lore, or writing samples:", contextNotes);
 
   if (Array.isArray(memories) && memories.length > 0) {
     const formatted = memories
@@ -39,9 +34,7 @@ function buildSystemInstruction(settings = {}, memories = []) {
       .map((m) => `- ${String(m.text || m).trim()}`)
       .filter(Boolean)
       .join("\n");
-    if (formatted) {
-      lines.push("", "Things you remember from earlier chats:", formatted);
-    }
+    if (formatted) lines.push("", "Things you remember from earlier chats:", formatted);
   }
 
   return lines.join("\n");
@@ -49,20 +42,16 @@ function buildSystemInstruction(settings = {}, memories = []) {
 
 function parseMoodAndText(raw) {
   const match = raw.match(/^\s*\[(happy|playful|curious|calm|thinking|surprised|shy)\]\s*/i);
-  if (!match) {
-    return { mood: "calm", text: raw.trim() };
-  }
-  return {
-    mood: match[1].toLowerCase(),
-    text: raw.slice(match[0].length).trim()
-  };
+  if (!match) return { mood: "calm", text: raw.trim() };
+  return { mood: match[1].toLowerCase(), text: raw.slice(match[0].length).trim() };
 }
 
 export default async function handler(req, res) {
   if (req.method === "GET") {
     return res.status(200).json({
       configured: Boolean(process.env.GEMINI_API_KEY),
-      model: DEFAULT_MODEL
+      model: DEFAULT_MODEL,
+      ttsModel: process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-tts"
     });
   }
 
@@ -85,7 +74,7 @@ export default async function handler(req, res) {
     const settings = body.settings || {};
     const memories = Array.isArray(body.memories) ? body.memories : [];
 
-    if (messages.length === 0) {
+    if (!messages.length) {
       return res.status(400).json({ error: "No messages provided." });
     }
 
@@ -97,7 +86,7 @@ export default async function handler(req, res) {
         parts: [{ text: m.content.trim() }]
       }));
 
-    if (contents.length === 0) {
+    if (!contents.length) {
       return res.status(400).json({ error: "No valid text messages provided." });
     }
 
@@ -107,22 +96,20 @@ export default async function handler(req, res) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: buildSystemInstruction(settings, memories) }]
-        },
+        systemInstruction: { parts: [{ text: buildSystemInstruction(settings, memories) }] },
         contents,
         generationConfig: {
           temperature: 0.9,
-          maxOutputTokens: 512
+          maxOutputTokens: 450
         }
       })
     });
 
     const data = await response.json().catch(() => ({}));
-
     if (!response.ok) {
-      const apiMsg = data?.error?.message || `Gemini API returned status ${response.status}.`;
-      return res.status(response.status).json({ error: apiMsg });
+      return res.status(response.status).json({
+        error: data?.error?.message || `Gemini API returned status ${response.status}.`
+      });
     }
 
     const candidate = data?.candidates?.[0];
@@ -133,21 +120,12 @@ export default async function handler(req, res) {
       .trim();
 
     if (!rawText) {
-      return res.status(502).json({
-        error: "The model returned an empty response. Try rephrasing or checking your API key quota."
-      });
+      return res.status(502).json({ error: "Empty response from Gemini." });
     }
 
     const { mood, text } = parseMoodAndText(rawText);
-
-    return res.status(200).json({
-      reply: text,
-      mood,
-      model: DEFAULT_MODEL
-    });
+    return res.status(200).json({ reply: text, mood, model: DEFAULT_MODEL });
   } catch (err) {
-    return res.status(500).json({
-      error: err?.message || "Unexpected server error."
-    });
+    return res.status(500).json({ error: err?.message || "Unexpected server error." });
   }
 }
