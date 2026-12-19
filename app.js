@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v27",
+  settings: "biboo_ai_settings_v29",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v27",
-  savedOutfits: "biboo_saved_outfits_v27"
+  appearance: "biboo_ai_appearance_v29",
+  savedOutfits: "biboo_saved_outfits_v29"
 };
 
 const DEFAULT_SETTINGS = {
@@ -114,7 +114,6 @@ function stopAudio() {
   stage.setSpeakingEnergy(0);
   stage.playGesture("relax", 0.5);
   $("captionBar").classList.add("hidden");
-  if (!state.busy) resumeMicAfterSpeech();
 }
 
 function showCaption(text) {
@@ -162,16 +161,18 @@ if ("speechSynthesis" in window) {
   window.speechSynthesis.onvoiceschanged = populateDeviceVoices;
 }
 
-// Dual-Worker Architecture:
-//   Worker 1 (kokoro-worker.js): Serialized 1-at-a-time Kokoro neural synthesis (prevents OOM/crashes!)
-//   Worker 2 (audio-worker.js):  Off-main-thread PCM -> WAV encoder (keeps 3D avatar & UI silky smooth!)
+// Dual-Worker Kokoro Engine (on-device zero-quota fallback for Gemini Studio TTS):
+//   Worker 1 (kokoro-worker.js): Serialized q4 ONNX synthesis (runs in background, never freezes UI)
+//   Worker 2 (audio-worker.js):  Off-main-thread PCM -> WAV encoder
+// Synthesizes each reply as ONE continuous clip (no sentence queue, no multi-second pauses!).
 let kokoroWorker = null;
 let audioWorker = null;
 let kokoroReady = false;
 let kokoroReqId = 0;
+let speakSessionId = 0;
 const kokoroPending = new Map();
 const wavPending = new Map();
-const previewCache = new Map(); // Instant replay if user switches back to a voice already generated!
+const wavCache = new Map();
 
 function getAudioWorker() {
   if (audioWorker) return audioWorker;
@@ -207,13 +208,11 @@ function getKokoroWorker() {
     const btn = $("downloadKokoroBtn");
     if (d.type === "progress") {
       $("voiceTestStatus").textContent = d.text;
-      showCaption(d.text);
       if (btn) btn.textContent = d.text;
     } else if (d.type === "ready") {
       kokoroReady = true;
-      if (btn) { btn.disabled = false; btn.textContent = "Kokoro Ready ✓"; }
-      $("voiceTestStatus").textContent = "Kokoro-82M ready (dual-worker · crash-safe)!";
-      if (!state.isSpeaking) $("captionBar").classList.add("hidden");
+      if (btn) { btn.disabled = false; btn.textContent = "Kokoro Fallback Ready ✓"; }
+      $("voiceTestStatus").textContent = "Kokoro on-device fallback ready (no quota).";
       const waiter = kokoroPending.get("__load__");
       if (waiter) { kokoroPending.delete("__load__"); waiter.resolve(); }
     } else if (d.type === "cancelled") {
@@ -231,9 +230,7 @@ function getKokoroWorker() {
       }
     } else if (d.type === "error") {
       if (btn) { btn.disabled = false; btn.textContent = "Retry Kokoro Download"; }
-      const msg = `Kokoro error: ${d.error}`;
-      $("voiceTestStatus").textContent = msg;
-      showCaption(msg);
+      $("voiceTestStatus").textContent = `Kokoro error: ${d.error}`;
       if (d.id && kokoroPending.has(d.id)) {
         const w = kokoroPending.get(d.id);
         kokoroPending.delete(d.id);
@@ -249,9 +246,7 @@ function getKokoroWorker() {
   kokoroWorker.onerror = (err) => {
     const btn = $("downloadKokoroBtn");
     if (btn) { btn.disabled = false; btn.textContent = "Retry Kokoro Download"; }
-    const msg = `Worker error: ${err?.message || "Could not start kokoro-worker.js"}`;
-    $("voiceTestStatus").textContent = msg;
-    showCaption(msg);
+    $("voiceTestStatus").textContent = `Worker error: ${err?.message || "Could not start kokoro-worker.js"}`;
   };
   return kokoroWorker;
 }
@@ -259,8 +254,8 @@ function getKokoroWorker() {
 function ensureKokoro() {
   if (kokoroReady) return Promise.resolve();
   const btn = $("downloadKokoroBtn");
-  if (btn) { btn.disabled = true; btn.textContent = "Downloading in background…"; }
-  $("voiceTestStatus").textContent = "Downloading Kokoro in background (UI stays smooth)…";
+  if (btn) { btn.disabled = true; btn.textContent = "Downloading Kokoro…"; }
+  $("voiceTestStatus").textContent = "Loading Kokoro on-device fallback…";
   const w = getKokoroWorker();
   return new Promise((resolve, reject) => {
     kokoroPending.set("__load__", { resolve, reject });
@@ -268,18 +263,17 @@ function ensureKokoro() {
   });
 }
 
-function splitIntoFastChunks(text) {
-  const parts = String(text || "")
+function cleanSpeechText(text) {
+  return String(text || "")
     .replace(/[*_`#>~]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return parts.length ? parts : [];
+    .replace(/\s*\n+\s*/g, " ")
+    .replace(/\.{2,}/g, " ")
+    .replace(/\s*[—–;:]\s*/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
-function playWavBlob(wavBlob, mood) {
+function playSeamlessWav(wavBlob, mood, statusLabel) {
   return new Promise((resolve) => {
     if (activeUrl) URL.revokeObjectURL(activeUrl);
     activeUrl = URL.createObjectURL(wavBlob);
@@ -293,68 +287,60 @@ function playWavBlob(wavBlob, mood) {
       stage.setSpeakingEnergy(0.48 + 0.34 * Math.abs(Math.sin(performance.now() * 0.011)));
       analyserRaf = requestAnimationFrame(tick);
     };
-    ttsAudio.onplay = () => { analyserRaf = requestAnimationFrame(tick); };
+    ttsAudio.onplay = () => {
+      $("voiceTestStatus").textContent = statusLabel;
+      analyserRaf = requestAnimationFrame(tick);
+    };
     ttsAudio.onended = () => resolve();
     ttsAudio.onerror = () => resolve();
-    ttsAudio.play().catch(() => resolve());
-  });
-}
-
-let speakSessionId = 0;
-
-async function speakKokoro(text, mood = "calm") {
-  pauseMicForSpeech();
-  const mySession = ++speakSessionId;
-  try {
-    await ensureKokoro();
-    if (mySession !== speakSessionId) return;
-    const chunks = splitIntoFastChunks(text);
-    if (!chunks.length) { stopAudio(); return; }
-
-    const voice = state.settings.kokoroVoice || "af_heart";
-    showCaption(chunks.join(" "));
-
-    // Kick off ALL sentence chunks right away in FIFO order so Chunk 2 renders while Chunk 1 plays!
-    const chunkPromises = chunks.map((chunk) => {
-      const cacheKey = `${voice}::${chunk}`;
-      const cached = previewCache.get(cacheKey);
-      if (cached) return Promise.resolve(cached);
-      const id = ++kokoroReqId;
-      return new Promise((resolve, reject) => {
-        kokoroPending.set(id, { resolve, reject });
-        getKokoroWorker().postMessage({ type: "generate", id, text: chunk, voice });
-      }).then((blob) => {
-        if (chunk.length < 180) {
-          if (previewCache.size > 30) previewCache.delete(previewCache.keys().next().value);
-          previewCache.set(cacheKey, blob);
-        }
-        return blob;
-      });
-    });
-
     talkTimer = setInterval(() => {
       if (!state.isSpeaking) return;
       stage.playGesture(pickTalkGesture(mood), 2.4);
     }, 3000);
+    ttsAudio.play().catch(() => resolve());
+  });
+}
 
-    for (let i = 0; i < chunkPromises.length; i++) {
+async function speakKokoroSeamless(text, mood = "calm", reason = "") {
+  const mySession = ++speakSessionId;
+  const cleaned = cleanSpeechText(text);
+  if (!cleaned) { stopAudio(); return; }
+  const voice = state.settings.kokoroVoice || "af_heart";
+  showCaption(cleaned);
+
+  try {
+    await ensureKokoro();
+    if (mySession !== speakSessionId) return;
+
+    const cacheKey = `${voice}::${cleaned}`;
+    let blob = wavCache.get(cacheKey);
+    if (!blob) {
+      $("voiceTestStatus").textContent = reason
+        ? `${reason} · Generating full reply (${voice})…`
+        : `Generating full reply (${voice})…`;
+      const id = ++kokoroReqId;
+      blob = await new Promise((resolve, reject) => {
+        kokoroPending.set(id, { resolve, reject });
+        getKokoroWorker().postMessage({ type: "generate", id, text: cleaned, voice });
+      });
       if (mySession !== speakSessionId) return;
-      $("voiceTestStatus").textContent = i === 0
-        ? `Preparing first words (${voice})…`
-        : `Speaking Kokoro (${voice}) · Part ${i + 1}/${chunkPromises.length}`;
-      const blob = await chunkPromises[i];
-      if (mySession !== speakSessionId) return;
-      $("voiceTestStatus").textContent = `Speaking Kokoro (${voice}) · Free`;
-      await playWavBlob(blob, mood);
+      if (cleaned.length < 220) {
+        if (wavCache.size > 24) wavCache.delete(wavCache.keys().next().value);
+        wavCache.set(cacheKey, blob);
+      }
     }
+
+    const label = reason
+      ? `${reason} · Kokoro (${voice}) · Free`
+      : `Speaking Kokoro (${voice}) · Free`;
+    await playSeamlessWav(blob, mood, label);
     if (mySession === speakSessionId) stopAudio();
   } catch (err) {
     if (err?.message === "Cancelled" || mySession !== speakSessionId) return;
-    const msg = `Kokoro error: ${err?.message || "Could not load model"}`;
+    const msg = `Kokoro fallback error: ${err?.message || "Could not generate audio"}`;
     $("voiceTestStatus").textContent = msg;
     showCaption(msg);
     state.isSpeaking = false;
-    resumeMicAfterSpeech();
   }
 }
 
@@ -366,7 +352,7 @@ function speakOnDevice(text, mood = "calm", reason = "") {
   }
   try {
     window.speechSynthesis.cancel();
-    const cleaned = String(text || "").replace(/[*_`#>~]/g, "").replace(/\s+/g, " ").trim();
+    const cleaned = String(text || "").replace(/[*_`#>~]/g, "").replace(/\.{2,}/g, " ").replace(/\s*[—–;:]\s*/g, " ").replace(/\s+/g, " ").trim();
     const u = new SpeechSynthesisUtterance(cleaned);
     const chosen = pickBestDeviceFemaleVoice();
     if (chosen) u.voice = chosen;
@@ -405,7 +391,7 @@ async function speak(text, mood = "calm") {
 
   const mode = state.settings.voiceMode || "auto";
   if (mode === "kokoro") {
-    await speakKokoro(text, mood);
+    await speakKokoroSeamless(text, mood);
     return;
   }
   if (mode === "device") {
@@ -424,7 +410,7 @@ async function speak(text, mood = "calm") {
       const errData = await res.json().catch(() => ({}));
       const msg = errData.error || `Studio voice busy (${res.status})`;
       if (mode === "auto") {
-        speakOnDevice(text, mood, "Studio busy");
+        await speakKokoroSeamless(text, mood, "Gemini limit/busy");
         return;
       }
       $("voiceTestStatus").textContent = msg;
@@ -464,7 +450,7 @@ async function speak(text, mood = "calm") {
     await ttsAudio.play();
   } catch (err) {
     if ((state.settings.voiceMode || "auto") === "auto") {
-      speakOnDevice(text, mood, "Auto backup");
+      await speakKokoroSeamless(text, mood, "Studio fallback");
       return;
     }
     $("voiceTestStatus").textContent = err?.name === "NotAllowedError"
@@ -475,144 +461,7 @@ async function speak(text, mood = "calm") {
   }
 }
 
-// Always-on Real-Time Mic via Pop-up Permission (no mic toggle button!)
-const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-let recognition = null;
-let micAllowed = false;
-let restartTimer = null;
-let lastFinalAt = 0;
-let interimSendTimer = null;
-let pendingTranscript = "";
-
-function setMicStatus(dotClass, msg, badgeOn = false) {
-  $("micStatusDot").className = `status-dot ${dotClass}`;
-  $("micStatusText").textContent = msg;
-  $("micAllowedBadge").classList.toggle("hidden", !badgeOn);
-}
-
-
-let micPausedBySpeech = false;
-function pauseMicForSpeech() {
-  if (!micAllowed || !recognition) return;
-  micPausedBySpeech = true;
-  clearTimeout(restartTimer);
-  clearTimeout(interimSendTimer);
-  pendingTranscript = "";
-  try { recognition.abort(); } catch {}
-}
-
-function resumeMicAfterSpeech() {
-  if (!micAllowed || !recognition) return;
-  micPausedBySpeech = false;
-  clearTimeout(restartTimer);
-  restartTimer = setTimeout(() => {
-    if (!micAllowed || state.isSpeaking || state.busy) return;
-    try { recognition.start(); } catch {}
-  }, 400);
-}
-
-function scheduleRestart() {
-  clearTimeout(restartTimer);
-  if (!micAllowed) return;
-  restartTimer = setTimeout(() => {
-    if (!micAllowed || micPausedBySpeech || state.isSpeaking || state.busy) return;
-    try { recognition?.start(); } catch {}
-  }, 250);
-}
-
-async function enableRealTimeMic() {
-  if (!SpeechRec) {
-    setMicStatus("err", "Use Chrome for live voice input.", false);
-    $("micPromptModal").classList.add("hidden");
-    return;
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    stream.getTracks().forEach((t) => t.stop());
-  } catch {
-    setMicStatus("err", "Mic permission denied in browser.", false);
-    $("micPromptModal").classList.add("hidden");
-    return;
-  }
-
-  unlockAudioElement();
-
-  $("micPromptModal").classList.add("hidden");
-  micAllowed = true;
-  setMicStatus("live", "Mic permissions allowed · Listening live", true);
-
-  if (recognition) { try { recognition.abort(); } catch {} }
-  recognition = new SpeechRec();
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  recognition.lang = navigator.language || "en-US";
-
-  const flushPendingSpeech = (forcedText) => {
-    clearTimeout(interimSendTimer);
-    interimSendTimer = null;
-    const toSend = (forcedText ?? pendingTranscript).trim();
-    pendingTranscript = "";
-    if (!toSend || state.busy || toSend.length < 2) return;
-    const now = Date.now();
-    if (now - lastFinalAt < 750) return;
-    lastFinalAt = now;
-    sendMessage(toSend);
-  };
-
-  recognition.onresult = (event) => {
-    const res = event.results[event.results.length - 1];
-    if (!res || !res[0]) return;
-    const text = res[0].transcript.trim();
-    if (!text) return;
-
-    const lower = text.toLowerCase();
-    const wordCount = text.split(/\s+/).filter(Boolean).length;
-
-    // Mic is half-duplex paused while Kasey speaks/thinks to prevent self-echo
-    if (state.isSpeaking || state.busy || micPausedBySpeech) return;
-
-    if (state.busy) return;
-
-    showCaption(`Heard: "${text}"`);
-
-    if (res.isFinal) {
-      flushPendingSpeech(text);
-      return;
-    }
-
-    // Android Chrome often delays isFinal on short words like "hi" — send after 1.0s pause!
-    pendingTranscript = text;
-    clearTimeout(interimSendTimer);
-    interimSendTimer = setTimeout(() => flushPendingSpeech(), 1000);
-  };
-
-  recognition.onerror = (e) => {
-    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-      micAllowed = false;
-      setMicStatus("err", "Microphone blocked by browser settings.", false);
-      return;
-    }
-    if (e.error !== "no-speech" && e.error !== "aborted") {
-      setMicStatus("demo", `Listening (${e.error})…`, true);
-    }
-  };
-
-  recognition.onend = () => {
-    scheduleRestart();
-  };
-
-  try { recognition.start(); } catch {}
-}
-
 window.addEventListener("pointerdown", unlockAudioElement, { once: true });
-$("allowMicPopupBtn").onclick = () => { unlockAudioElement(); enableRealTimeMic(); };
-$("skipMicPopupBtn").onclick = () => {
-  $("micPromptModal").classList.add("hidden");
-  setMicStatus("", "Text mode — tap below to allow mic anytime", false);
-};
-$("reopenMicPromptBtn").onclick = () => {
-  $("micPromptModal").classList.remove("hidden");
-};
 
 function renderMessages() {
   const box = $("messages");
@@ -856,7 +705,6 @@ async function sendMessage(raw) {
   const text = raw.trim();
   if (!text || state.busy) return;
   state.busy = true;
-  pauseMicForSpeech();
   $("sendBtn").disabled = true;
   $("chatInput").value = "";
   showCaption("Thinking…");
@@ -905,7 +753,6 @@ async function sendMessage(raw) {
     renderMessages();
     state.busy = false;
     $("sendBtn").disabled = false;
-    if (!state.isSpeaking) resumeMicAfterSpeech();
   }
 }
 
@@ -1081,8 +928,7 @@ $("toggleSpeechBtn").textContent = state.settings.speechEnabled ? "🔊" : "🔇
 
 
 $("downloadKokoroBtn").onclick = async () => {
-  state.settings.voiceMode = "kokoro";
-  $("settingVoiceMode").value = "kokoro";
+  state.settings.kokoroVoice = $("settingKokoroVoice").value;
   save(KEYS.settings, state.settings);
   try {
     await ensureKokoro();
@@ -1094,18 +940,19 @@ $("downloadKokoroBtn").onclick = async () => {
 $("testVoiceBtn").onclick = () => {
   state.settings.voiceMode = $("settingVoiceMode").value;
   state.settings.kokoroVoice = $("settingKokoroVoice").value;
-  state.settings.kokoroVoice = $("settingKokoroVoice").value;
-  state.settings.deviceVoice = $("settingDeviceVoice").value;
-  state.settings.voiceMode = $("settingVoiceMode").value;
   state.settings.deviceVoice = $("settingDeviceVoice").value;
   state.settings.ttsVoice = $("settingTtsVoice").value;
   state.settings.speechEnabled = true;
+  save(KEYS.settings, state.settings);
   $("toggleSpeechBtn").textContent = "🔊";
-  speak("Hey! I'm Kasey, and I'm listening smoothly in real time.", "happy");
+  speak("Hey! I'm Kasey, nice to chat with you.", "happy");
 };
 $("saveSettingsBtn").onclick = () => {
   state.settings.name = $("settingName").value.trim() || "Kasey";
   state.settings.preset = $("settingPreset").value;
+  state.settings.voiceMode = $("settingVoiceMode").value;
+  state.settings.kokoroVoice = $("settingKokoroVoice").value;
+  state.settings.deviceVoice = $("settingDeviceVoice").value;
   state.settings.ttsVoice = $("settingTtsVoice").value;
   state.settings.contextNotes = $("settingContext").value.trim();
   save(KEYS.settings, state.settings);

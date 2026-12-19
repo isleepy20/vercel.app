@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Kasey v27 — 3D VTuber AI</title>
+  <title>Kasey v29 — 3D VTuber AI</title>
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -16,19 +16,6 @@
 </head>
 <body data-wallpaper="sunset">
   <div class="bg-wallpaper" id="bgWallpaper"></div>
-
-  <!-- Clean Mic Permission Pop-up (replaces manual mic toggle!) -->
-  <div class="mic-modal-backdrop" id="micPromptModal">
-    <div class="mic-modal glass">
-      <div class="mic-modal-icon">🎙️</div>
-      <h2>Allow Microphone?</h2>
-      <p>Let Kasey hear you in real time with minimal delay. You can speak anytime once allowed.</p>
-      <div class="mic-modal-actions">
-        <button type="button" class="btn-primary" id="allowMicPopupBtn">Allow Mic</button>
-        <button type="button" class="btn-secondary" id="skipMicPopupBtn">Text Only</button>
-      </div>
-    </div>
-  </div>
 
   <div class="studio">
     <div class="stage-wrap">
@@ -44,8 +31,7 @@
         <div class="identity-pill glass">
           <span class="status-dot" id="statusDot"></span>
           <span class="brand-name" id="aiTitle">Kasey</span>
-          <span class="ver-tag">v27</span>
-          <span class="mic-badge hidden" id="micAllowedBadge">Mic On</span>
+          <span class="ver-tag">v29</span>
         </div>
 
         <nav class="hud-actions">
@@ -74,7 +60,7 @@
 
       <div class="chat-scroll" id="chatScroll">
         <div class="empty-state" id="emptyState">
-          <p>Just speak into your mic or type below.</p>
+          <p>Type below to chat with Kasey.</p>
         </div>
         <div class="messages" id="messages" aria-live="polite"></div>
       </div>
@@ -216,40 +202,18 @@
     <!-- TAB 3: VOICE & MEMORY -->
     <div class="drawer-body tab-pane hidden" id="tabVoice">
       <div class="sliders">
-        <div class="section-mini-title">Mic &amp; Voice</div>
-        <div class="mic-status-box">
-          <span class="status-dot" id="micStatusDot"></span>
-          <span id="micStatusText">Waiting for mic permission</span>
-        </div>
-        <button type="button" class="btn-secondary" id="reopenMicPromptBtn">Request Mic Permission</button>
+        <div class="section-mini-title">Voice</div>
         <label class="field">
           <span>Voice Mode</span>
           <select id="settingVoiceMode">
-            <option value="kokoro">Kokoro Neural (Free · No Quota)</option>
-            <option value="auto">Auto (Studio + On-Device if busy)</option>
-            <option value="device">On-Device Browser (Instant · No Download)</option>
+            <option value="auto">Auto (Gemini Studio → Kokoro Fallback)</option>
+            <option value="kokoro">Kokoro Neural Only (Free · On-Device)</option>
             <option value="studio">Studio Only (Gemini TTS)</option>
+            <option value="device">On-Device Browser (Instant · Basic)</option>
           </select>
         </label>
         <label class="field">
-          <span>Kokoro Voice (Free · Local)</span>
-          <select id="settingKokoroVoice">
-            <option value="af_heart">Heart — Warm &amp; natural (Top pick)</option>
-            <option value="af_bella">Bella — Soft &amp; sweet</option>
-            <option value="af_sarah">Sarah — Clear &amp; friendly</option>
-            <option value="af_nicole">Nicole — Gentle &amp; calm</option>
-            <option value="af_sky">Sky — Light &amp; bright</option>
-            <option value="bf_emma">Emma — Smooth British</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>On-Device Voice (Zero Quota)</span>
-          <select id="settingDeviceVoice">
-            <option value="">Auto-pick best female voice</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Studio Voice</span>
+          <span>Studio Voice (Primary · Gemini)</span>
           <select id="settingTtsVoice">
             <option value="Kore">Kore — Warm &amp; natural</option>
             <option value="Aoede">Aoede — Breezy &amp; expressive</option>
@@ -262,7 +226,24 @@
             <option value="Achernar">Achernar — Airy</option>
           </select>
         </label>
-        <button type="button" class="btn-primary" id="downloadKokoroBtn">Download Kokoro Voice (~90 MB)</button>
+        <label class="field">
+          <span>Kokoro Fallback Voice (Free · Local)</span>
+          <select id="settingKokoroVoice">
+            <option value="af_heart">Heart — Warm &amp; natural (Top pick)</option>
+            <option value="af_bella">Bella — Soft &amp; sweet</option>
+            <option value="af_sarah">Sarah — Clear &amp; friendly</option>
+            <option value="af_nicole">Nicole — Gentle &amp; calm</option>
+            <option value="af_sky">Sky — Light &amp; bright</option>
+            <option value="bf_emma">Emma — Smooth British</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>On-Device Browser Voice (Optional)</span>
+          <select id="settingDeviceVoice">
+            <option value="">Auto-pick best female voice</option>
+          </select>
+        </label>
+        <button type="button" class="btn-primary" id="downloadKokoroBtn">Download Kokoro Fallback (On-Device)</button>
         <button type="button" class="btn-secondary" id="testVoiceBtn">Preview Voice</button>
         <span class="helper-copy" id="voiceTestStatus"></span>
       </div>
