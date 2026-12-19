@@ -1,9 +1,9 @@
 {
-  "name": "candid-ai",
-  "version": "1.0.0",
+  "name": "candid-vtuber-ai",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "An authentic, customizable AI chat website ready to deploy on Vercel with the Gemini API.",
+  "description": "Interactive 3D VTuber AI website with lip-sync, voice, custom themes, and optional .vrm upload—ready for Vercel.",
   "engines": {
     "node": ">=18"
   }
