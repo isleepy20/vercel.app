@@ -455,3 +455,47 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; background
   .stage-hint { display: none; }
   .caption-bar { bottom: 16px; max-width: calc(100% - 92px); font-size: 0.82rem; }
 }
+
+.bg-wallpaper {
+  position: fixed;
+  inset: -24px;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+  transition: filter 0.2s ease, opacity 0.2s ease;
+}
+
+.studio {
+  position: relative;
+  z-index: 1;
+}
+
+.color-pair {
+  display: flex;
+  gap: 12px;
+}
+
+.color-pair label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
+.color-pair input[type="color"] {
+  width: 28px;
+  height: 24px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}

@@ -15,6 +15,7 @@
   </script>
 </head>
 <body data-theme="bijou">
+  <div class="bg-wallpaper" id="bgWallpaper"></div>
   <div class="studio">
     <div class="stage-wrap">
       <canvas id="avatarCanvas" aria-label="Interactive 3D VTuber Avatar"></canvas>
@@ -114,6 +115,27 @@
       <button type="button" class="close-btn" data-close="avatarDrawer" aria-label="Close">×</button>
     </div>
     <div class="drawer-body">
+      <div class="field vrm-box">
+        <span>Custom Background Wallpaper</span>
+        <div class="color-pair">
+          <label><span>Top</span><input type="color" id="bgColorTop" value="#261d3a" /></label>
+          <label><span>Bottom</span><input type="color" id="bgColorBot" value="#0d0a16" /></label>
+        </div>
+        <label class="slider-field">
+          <div class="slider-top"><span>Wallpaper Blur</span><strong id="bgBlurVal">0px</strong></div>
+          <input type="range" id="settingBgBlur" min="0" max="20" step="1" value="0" />
+        </label>
+        <label class="slider-field">
+          <div class="slider-top"><span>Wallpaper Dim</span><strong id="bgDimVal">20%</strong></div>
+          <input type="range" id="settingBgDim" min="0" max="80" step="5" value="20" />
+        </label>
+        <label class="file-btn">
+          Upload Background Image
+          <input type="file" id="bgUploadInput" accept="image/*" hidden />
+        </label>
+        <button type="button" class="btn-secondary hidden" id="resetBgBtn">Reset wallpaper</button>
+      </div>
+
       <div class="field">
         <span>Studio Backdrop</span>
         <div class="chip-grid" id="themeGrid">
@@ -142,8 +164,8 @@
           <input type="range" id="settingHairLift" min="-0.15" max="0.30" step="0.01" value="0.08" />
         </label>
         <label class="slider-field">
-          <div class="slider-top"><span>Back Hair Away From Body</span><strong id="hairBackVal">0.14</strong></div>
-          <input type="range" id="settingHairBack" min="0.00" max="0.45" step="0.01" value="0.14" />
+          <div class="slider-top"><span>Back Hair Away From Body</span><strong id="hairBackVal">0.22</strong></div>
+          <input type="range" id="settingHairBack" min="0.00" max="0.60" step="0.01" value="0.22" />
         </label>
         <label class="slider-field">
           <div class="slider-top"><span>Side Hair Clearance</span><strong id="hairSideVal">0.06</strong></div>

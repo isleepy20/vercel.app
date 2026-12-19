@@ -12,7 +12,9 @@ export const GESTURE_LIST = [
   { id: "excited", label: "Excited Hop" },
   { id: "think",   label: "Thinking" },
   { id: "shrug",   label: "Shrug" },
-  { id: "shy",     label: "Shy" }
+  { id: "shy",     label: "Shy" },
+  { id: "sway",    label: "Free Sway" },
+  { id: "spin",    label: "360 Spin" }
 ];
 
 // Keyword detector to trigger natural listener reactions immediately from user text
@@ -20,6 +22,7 @@ export function detectGestureFromText(text = "") {
   const s = text.toLowerCase();
   if (/\b(hi|hey|hello|yo|sup|good morning|welcome|bye|goodbye|see ya)\b/.test(s)) return "wave";
   if (/\b(haha|lol|lmao|funny|joke|hilarious|yay|awesome|love it|nice|cool|gg)\b/.test(s)) return "bounce";
+  if (/\b(spin|turn around|twirl|360|dance)\b/.test(s)) return "spin";
   if (/\b(whoa|wait what|omg|no way|seriously|really\?|what!|shocked|insane)\b/.test(s)) return "excited";
   if (/\b(cute|pretty|sweet|compliment|blush|crush|flirt|adore|bestie)\b/.test(s)) return "shy";
   if (/\b(think|wonder|maybe|probably|why|how does|explain|meaning|opinion)\b/.test(s)) return "think";
@@ -135,6 +138,15 @@ export class AnimationController {
         rx += 0.04 * env;
         tz -= 0.03 * env;
         break;
+      case "sway":
+        ry += Math.sin(gt * 2.8) * 0.24 * env;
+        rz += Math.sin(gt * 2.8) * 0.06 * env;
+        ty += Math.abs(Math.sin(gt * 2.8)) * 0.03 * env;
+        break;
+      case "spin":
+        ry += p * Math.PI * 2;
+        ty += Math.sin(p * Math.PI) * 0.04;
+        break;
       default:
         break;
     }
@@ -248,4 +260,18 @@ export class AnimationController {
     if (lLower) lLower.rotation.z = lerp(lLower.rotation.z, llZ, blend);
     if (rLower) rLower.rotation.z = lerp(rLower.rotation.z, rlZ, blend);
   }
+}
+
+export function pickTalkGesture(mood = "calm") {
+  const pools = {
+    happy: ["bounce", "wave", "sway", "spin", "nod"],
+    playful: ["sway", "tilt", "spin", "bounce", "shrug"],
+    curious: ["tilt", "think", "nod", "sway"],
+    thinking: ["think", "tilt", "nod"],
+    surprised: ["excited", "bounce", "shake"],
+    shy: ["shy", "tilt", "sway"],
+    calm: ["nod", "sway", "tilt", "relax"]
+  };
+  const pool = pools[mood] || pools.calm;
+  return pool[Math.floor(Math.random() * pool.length)];
 }

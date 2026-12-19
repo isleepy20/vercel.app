@@ -1,15 +1,14 @@
-// Dedicated spring-damper physics controller for hair, wings, and body motion.
-// Gives real velocity-based sway, bounce, and gentle wind to Bijou's separated
-// hair meshes (HairBack, HairBang, HairFront, HairMiddle, HairSide.L, hairSide.R)
-// and wings—plus clamps back hair so it stays clear of the body/torso.
+// Spring-damper physics controller for hair, wings, and body motion.
+// Adds a torso-repulsion plane for HairBack & side locks so strands rest cleanly
+// against/behind the body instead of dipping inside during bounces or spins.
 
 export const DEFAULT_PHYSICS = {
   enabled: true,
-  stiffness: 18.0,   // higher = snappier spring return
-  damping: 5.2,      // higher = settles faster with less wobble
-  wind: 0.25,        // subtle ambient breeze
-  bounce: 1.0,       // reaction strength to head/body movement
-  bodyClamp: 0.08    // min Z clearance behind torso for back hair
+  stiffness: 20.0,
+  damping: 5.8,
+  wind: 0.22,
+  bounce: 1.0,
+  bodyClamp: 0.16
 };
 
 class Spring1D {
@@ -30,7 +29,6 @@ export class HairAndBodyPhysics {
     this.config = { ...DEFAULT_PHYSICS, ...opts };
     this.springs = new Map();
     this.prevBody = { y: 0, rotY: 0, rotZ: 0 };
-    this.velBody = { y: 0, rotY: 0, rotZ: 0 };
   }
 
   setConfig(partial) {
@@ -51,10 +49,9 @@ export class HairAndBodyPhysics {
     }
   }
 
-  update(dt, elapsed, modelGroup, hairOffset = { lift: 0.08, back: 0.14, side: 0.06 }) {
+  update(dt, elapsed, modelGroup, hairOffset = { lift: 0.08, back: 0.22, side: 0.08 }) {
     if (!modelGroup || this.springs.size === 0) return;
 
-    // Estimate instantaneous body velocity so hair lags and swings naturally
     const safeDt = Math.max(dt, 0.001);
     const vy = (modelGroup.position.y - this.prevBody.y) / safeDt;
     const vRotY = (modelGroup.rotation.y - this.prevBody.rotY) / safeDt;
@@ -64,17 +61,12 @@ export class HairAndBodyPhysics {
     this.prevBody.rotY = modelGroup.rotation.y;
     this.prevBody.rotZ = modelGroup.rotation.z;
 
-    this.velBody.y = vy;
-    this.velBody.rotY = vRotY;
-    this.velBody.rotZ = vRotZ;
-
     const { enabled, stiffness, damping, wind, bounce, bodyClamp } = this.config;
 
     for (const entry of this.springs.values()) {
       const { part, sx, sy, sz, rx, rz } = entry;
       const { obj, name, basePos, baseRot, kind } = part;
 
-      // Base static offset (keeps hair off skull/body)
       let baseDx = 0;
       let baseDy = 0;
       let baseDz = 0;
@@ -87,10 +79,10 @@ export class HairAndBodyPhysics {
           baseDz = hairOffset.side * 0.45;
         } else if (/hairside\.l/i.test(name)) {
           baseDx = hairOffset.side;
-          baseDz = -hairOffset.back * 0.2;
+          baseDz = -hairOffset.back * 0.25;
         } else if (/hairside\.r/i.test(name)) {
           baseDx = -hairOffset.side;
-          baseDz = -hairOffset.back * 0.2;
+          baseDz = -hairOffset.back * 0.25;
         }
       }
 
@@ -100,31 +92,30 @@ export class HairAndBodyPhysics {
         continue;
       }
 
-      // Compute natural spring target driven by velocity + subtle breeze
       const phase = name.length * 0.73;
-      const breeze = Math.sin(elapsed * 1.9 + phase) * 0.018 * wind;
+      const breeze = Math.sin(elapsed * 1.9 + phase) * 0.014 * wind;
 
-      let targetX = -vRotY * 0.025 * bounce + breeze;
-      let targetY = -vy * 0.032 * bounce;
-      let targetZ = -Math.abs(vRotY) * 0.012 * bounce + breeze * 0.4;
+      let targetX = -vRotY * 0.022 * bounce + breeze;
+      let targetY = -vy * 0.028 * bounce;
+      let targetZ = -Math.abs(vRotY) * 0.014 * bounce;
       let targetRx = 0;
-      let targetRz = -vRotZ * 0.04 * bounce + breeze * 1.2;
+      let targetRz = -vRotZ * 0.036 * bounce + breeze * 1.1;
 
       if (kind === "wing") {
-        // Gentle wing flutter scaled by movement
         const flutter = Math.sin(elapsed * 3.1) * 0.025 + Math.abs(vy) * 0.14 * bounce;
         targetRz = flutter;
         targetRx = Math.sin(elapsed * 2.2) * 0.015;
       } else if (/hairback/i.test(name)) {
-        // Back hair lags backward & resists moving forward into torso
-        targetZ = Math.min(-0.005, -Math.abs(vRotY) * 0.028 * bounce - Math.max(0, -vy) * 0.03 * bounce);
-        targetRz = -vRotZ * 0.06 * bounce + breeze * 1.6;
-        targetX = -vRotY * 0.04 * bounce + breeze * 0.8;
+        // Slide strictly backward & flat along torso surface—never swing forward into the back
+        targetZ = -Math.abs(vRotY) * 0.028 * bounce - Math.max(0, -vy) * 0.035 * bounce;
+        targetRx = Math.max(0, vy * 0.04 * bounce);
+        targetRz = -vRotZ * 0.05 * bounce + breeze * 1.4;
+        targetX = -vRotY * 0.032 * bounce + breeze * 0.7;
       } else if (/hairside/i.test(name)) {
-        // Side locks swing outward slightly more than inward to avoid cheek clipping
+        // Push side hair gently outward so it slides over shoulders instead of cheeks/chest
         const sign = /\.l/i.test(name) ? 1 : -1;
-        targetX = Math.max(-0.01, sign * (Math.abs(vRotY) * 0.018 * bounce + breeze * 0.5));
-        targetRz = -vRotZ * 0.055 * bounce + breeze * 1.3;
+        targetX = sign * Math.max(0, Math.abs(vRotY) * 0.02 * bounce + breeze * 0.45);
+        targetRz = -vRotZ * 0.048 * bounce + breeze * 1.2;
       }
 
       const ox = sx.step(targetX, stiffness, damping, dt);
@@ -133,18 +124,26 @@ export class HairAndBodyPhysics {
       const orx = rx.step(targetRx, stiffness * 0.9, damping, dt);
       const orz = rz.step(targetRz, stiffness, damping, dt);
 
+      let finalX = basePos.x + baseDx + ox;
       let finalZ = basePos.z + baseDz + oz;
-      // Hard clamp so HairBack never swings forward into the body/torso
+      let finalRx = baseRot.x + orx;
+
+      // Hard torso collision-plane enforcement (keeps hair flat outside the body shell)
       if (/hairback/i.test(name)) {
-        finalZ = Math.min(finalZ, basePos.z - Math.max(0, hairOffset.back * 0.5, bodyClamp * 0.25));
+        const backWall = basePos.z - Math.max(hairOffset.back, bodyClamp);
+        if (finalZ > backWall) {
+          finalZ = backWall;
+          if (sz.vel > 0) sz.vel *= -0.15;
+        }
+        if (finalRx < 0) finalRx = 0;
+      } else if (/hairside\.l/i.test(name)) {
+        finalX = Math.max(finalX, basePos.x + hairOffset.side * 0.55);
+      } else if (/hairside\.r/i.test(name)) {
+        finalX = Math.min(finalX, basePos.x - hairOffset.side * 0.55);
       }
 
-      obj.position.set(
-        basePos.x + baseDx + ox,
-        basePos.y + baseDy + oy,
-        finalZ
-      );
-      obj.rotation.set(baseRot.x + orx, baseRot.y, baseRot.z + orz);
+      obj.position.set(finalX, basePos.y + baseDy + oy, finalZ);
+      obj.rotation.set(finalRx, baseRot.y, baseRot.z + orz);
     }
   }
 }

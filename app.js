@@ -1,5 +1,5 @@
 import { VTuberStage } from "./avatar.js";
-import { GESTURE_LIST, detectGestureFromText, gestureFromMood } from "./animations.js";
+import { GESTURE_LIST, detectGestureFromText, gestureFromMood, pickTalkGesture } from "./animations.js";
 
 const STORAGE_KEYS = {
   messages: "candid_ai_messages_v1",
@@ -28,7 +28,7 @@ const DEFAULT_APPEARANCE = {
   brightness: 1.15,
   motionEnabled: true,
   hairLift: 0.08,
-  hairBack: 0.14,
+  hairBack: 0.22,
   hairSide: 0.06
 };
 
@@ -240,7 +240,14 @@ async function speakWithStudioTTS(text, mood = "calm") {
       stage.setSpeakingEnergy(0.65);
     }
 
-    audio.addEventListener("ended", () => stopAudio());
+    let talkGestureTimer = setInterval(() => {
+      if (!activeAudio || activeAudio.paused || activeAudio.ended) {
+        clearInterval(talkGestureTimer);
+        return;
+      }
+      stage.playGesture(pickTalkGesture(mood), 2.5);
+    }, 3000);
+    audio.addEventListener("ended", () => { clearInterval(talkGestureTimer); stopAudio(); });
     audio.addEventListener("error", () => stopAudio());
     el.voiceTestStatus.textContent = `Speaking with ${state.settings.ttsVoice} (Gemini Studio Voice)`;
     await audio.play();
@@ -275,7 +282,7 @@ function syncForms() {
   el.lightVal.textContent = Number(state.appearance.brightness).toFixed(2);
   el.settingMotion.checked = state.appearance.motionEnabled !== false;
   el.settingHairLift.value = state.appearance.hairLift ?? 0.08;
-  el.settingHairBack.value = state.appearance.hairBack ?? 0.14;
+  el.settingHairBack.value = state.appearance.hairBack ?? 0.22;
   el.settingHairSide.value = state.appearance.hairSide ?? 0.06;
   el.hairLiftVal.textContent = Number(el.settingHairLift.value).toFixed(2);
   el.hairBackVal.textContent = Number(el.settingHairBack.value).toFixed(2);
@@ -718,3 +725,90 @@ if (physToggle) {
     saveJson(STORAGE_KEYS.appearance, state.appearance);
   });
 });
+
+// Custom Background Wallpaper & Gradient Controls
+const bgWallpaper = document.getElementById("bgWallpaper");
+const bgColorTop = document.getElementById("bgColorTop");
+const bgColorBot = document.getElementById("bgColorBot");
+const bgBlurInput = document.getElementById("settingBgBlur");
+const bgBlurVal = document.getElementById("bgBlurVal");
+const bgDimInput = document.getElementById("settingBgDim");
+const bgDimVal = document.getElementById("bgDimVal");
+const bgUploadInput = document.getElementById("bgUploadInput");
+const resetBgBtn = document.getElementById("resetBgBtn");
+
+function applyBackgroundSettings() {
+  const img = state.appearance.bgImage || "";
+  const blur = Number(state.appearance.bgBlur ?? 0);
+  const dim = Number(state.appearance.bgDim ?? 20);
+  if (bgBlurInput) { bgBlurInput.value = blur; bgBlurVal.textContent = `${blur}px`; }
+  if (bgDimInput) { bgDimInput.value = dim; bgDimVal.textContent = `${dim}%`; }
+
+  if (state.appearance.bgTop && state.appearance.bgBot) {
+    document.body.style.background = `radial-gradient(circle at 38% 30%, ${state.appearance.bgTop}, ${state.appearance.bgBot} 76%)`;
+    if (bgColorTop) bgColorTop.value = state.appearance.bgTop;
+    if (bgColorBot) bgColorBot.value = state.appearance.bgBot;
+  } else {
+    document.body.style.background = "";
+  }
+
+  if (bgWallpaper) {
+    if (img) {
+      bgWallpaper.style.backgroundImage = `linear-gradient(rgba(0,0,0,${dim/100}), rgba(0,0,0,${dim/100})), url(${img})`;
+      bgWallpaper.style.filter = blur ? `blur(${blur}px)` : "";
+      resetBgBtn?.classList.remove("hidden");
+    } else {
+      bgWallpaper.style.backgroundImage = "";
+      bgWallpaper.style.filter = "";
+    }
+  }
+}
+
+bgColorTop?.addEventListener("input", () => {
+  state.appearance.bgTop = bgColorTop.value;
+  state.appearance.bgBot = bgColorBot.value;
+  saveJson(STORAGE_KEYS.appearance, state.appearance);
+  applyBackgroundSettings();
+});
+bgColorBot?.addEventListener("input", () => {
+  state.appearance.bgTop = bgColorTop.value;
+  state.appearance.bgBot = bgColorBot.value;
+  saveJson(STORAGE_KEYS.appearance, state.appearance);
+  applyBackgroundSettings();
+});
+bgBlurInput?.addEventListener("input", () => {
+  state.appearance.bgBlur = Number(bgBlurInput.value);
+  saveJson(STORAGE_KEYS.appearance, state.appearance);
+  applyBackgroundSettings();
+});
+bgDimInput?.addEventListener("input", () => {
+  state.appearance.bgDim = Number(bgDimInput.value);
+  saveJson(STORAGE_KEYS.appearance, state.appearance);
+  applyBackgroundSettings();
+});
+bgUploadInput?.addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      state.appearance.bgImage = String(reader.result);
+      saveJson(STORAGE_KEYS.appearance, state.appearance);
+    } catch {
+      // If image is too large for localStorage, still apply for this session
+      state.appearance.bgImage = String(reader.result);
+    }
+    applyBackgroundSettings();
+  };
+  reader.readAsDataURL(file);
+});
+resetBgBtn?.addEventListener("click", () => {
+  delete state.appearance.bgImage;
+  delete state.appearance.bgTop;
+  delete state.appearance.bgBot;
+  saveJson(STORAGE_KEYS.appearance, state.appearance);
+  applyBackgroundSettings();
+  resetBgBtn.classList.add("hidden");
+});
+
+applyBackgroundSettings();
