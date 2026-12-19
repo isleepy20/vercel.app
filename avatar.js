@@ -518,16 +518,44 @@ export class VTuberStage {
       body: { center: new THREE.Vector3(0, 0.753, 0.189), size: new THREE.Vector3(1.455, 1.463, 0.217) }
     };
 
-    const target = slot === "top" ? a.top : (slot === "bottom" ? a.bottom : a.top);
-    const targetSpan = slot === "top" ? a.top.size.y : (slot === "bottom" ? Math.max(a.bottom.size.y, 0.65) : 0.95);
-    const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-    const baseScale = targetSpan / maxDim;
+    // Exact waist-driven auto-sizing so both Top & Bottom match the character's true waist size
+    const waistW = Math.max(a.bottom.size.x, 0.2);
+    const waistD = Math.max(a.bottom.size.z, 0.12);
+    const rawW = Math.max(size.x, 0.001);
+    const rawH = Math.max(size.y, 0.001);
+    const rawD = Math.max(size.z, 0.001);
+
+    let baseScale = 1.0;
+    let targetX = a.bottom.center.x;
+    let targetY = a.top.center.y;
+    let targetZ = a.bottom.center.z;
+
+    if (slot === "bottom") {
+      // Scale bottoms to match exact character waist width (+3% clearance so it wraps cleanly outside)
+      baseScale = (waistW * 1.03) / rawW;
+      const scaledH = rawH * baseScale;
+      const waistTopY = a.bottom.center.y + a.bottom.size.y * 0.5;
+      targetY = waistTopY - scaledH * 0.5;
+      targetZ = a.bottom.center.z;
+    } else if (slot === "top") {
+      // If wide T-pose sleeves are included (aspect > 1.45), match shoulder span; else match exact waist width (+8% ease)
+      const aspect = rawW / rawH;
+      baseScale = aspect > 1.45
+        ? (a.top.size.x * 1.02) / rawW
+        : (waistW * 1.08) / rawW;
+      targetY = a.top.center.y;
+      targetZ = a.top.center.z;
+    } else {
+      baseScale = (waistW * 1.1) / Math.min(rawW, Math.max(rawD, waistD));
+      targetY = a.top.center.y;
+      targetZ = a.top.center.z;
+    }
 
     const wrapper = new THREE.Group();
     object.position.sub(center);
     wrapper.add(object);
     wrapper.scale.setScalar(baseScale);
-    wrapper.position.set(target.center.x, target.center.y, target.center.z);
+    wrapper.position.set(targetX, targetY, targetZ);
 
     this.customOutfitRoot.add(wrapper);
 
@@ -540,9 +568,9 @@ export class VTuberStage {
       obj: wrapper,
       baseScale,
       scale: 1.0,
-      posX: target.center.x,
-      posY: target.center.y,
-      posZ: target.center.z,
+      posX: targetX,
+      posY: targetY,
+      posZ: targetZ,
       rotY: 0,
       visible: true
     };
@@ -570,6 +598,30 @@ export class VTuberStage {
     if (typeof posY === "number") { entry.posY = posY; entry.obj.position.y = posY; }
     if (typeof posZ === "number") { entry.posZ = posZ; entry.obj.position.z = posZ; }
     if (typeof rotY === "number") { entry.rotY = rotY; entry.obj.rotation.y = rotY * (Math.PI / 180); }
+  }
+
+  autoFitOutfitToWaist(id) {
+    const entry = this.customOutfits.get(id);
+    if (!entry) return null;
+    entry.scale = 1.0;
+    entry.rotY = 0;
+    entry.obj.scale.setScalar(entry.baseScale);
+    entry.obj.rotation.y = 0;
+    const a = this.anchors;
+    if (a) {
+      entry.posX = a.bottom.center.x;
+      entry.posZ = entry.slot === "top" ? a.top.center.z : a.bottom.center.z;
+      if (entry.slot === "bottom") {
+        const b = new THREE.Box3().setFromObject(entry.obj);
+        const h = b.max.y - b.min.y;
+        const waistTopY = a.bottom.center.y + a.bottom.size.y * 0.5;
+        entry.posY = waistTopY - h * 0.5;
+      } else {
+        entry.posY = a.top.center.y;
+      }
+      entry.obj.position.set(entry.posX, entry.posY, entry.posZ);
+    }
+    return { scale: entry.scale, posX: entry.posX, posY: entry.posY, posZ: entry.posZ, rotY: entry.rotY };
   }
 
   deleteCustomOutfit(id) {

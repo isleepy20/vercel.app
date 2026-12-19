@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v19",
+  settings: "biboo_ai_settings_v20",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v19",
-  savedOutfits: "biboo_saved_outfits_v19"
+  appearance: "biboo_ai_appearance_v20",
+  savedOutfits: "biboo_saved_outfits_v20"
 };
 
 const DEFAULT_SETTINGS = {
@@ -470,7 +470,15 @@ function renderCustomOutfits() {
       renderCustomOutfits();
       renderWardrobe();
     };
-    actions.append(addBtn, remBtn);
+    const fitBtn = document.createElement("button");
+    fitBtn.type = "button"; fitBtn.className = "btn-add"; fitBtn.textContent = "Fit Waist";
+    fitBtn.onclick = () => {
+      const updated = stage.autoFitOutfitToWaist(o.id);
+      if (updated) Object.assign(o, updated);
+      $("outfitUploadStatus").textContent = `Auto-fitted ${o.name} to exact waist size.`;
+      renderCustomOutfits();
+    };
+    actions.append(addBtn, remBtn, fitBtn);
 
     const sliders = document.createElement("div");
     sliders.className = "custom-fit-sliders";
