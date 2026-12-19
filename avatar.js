@@ -29,6 +29,7 @@ export class VTuberStage {
     };
 
     this.speakingEnergy = 0;
+    this.paused = false;
     this.smoothEnergy = 0;
     this.mood = "calm";
     this.blinkTimer = 2.8;
@@ -77,7 +78,7 @@ export class VTuberStage {
       antialias: true,
       alpha: true
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 860 ? 1.25 : 2));
     this.renderer.setSize(w, h, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
@@ -799,6 +800,10 @@ export class VTuberStage {
     }
   }
 
+  setPaused(flag) {
+    this.paused = Boolean(flag);
+  }
+
   setSpeakingEnergy(level) {
     this.speakingEnergy = Math.max(0, Math.min(1, level));
   }
@@ -837,6 +842,7 @@ export class VTuberStage {
 
   _animate() {
     requestAnimationFrame(() => this._animate());
+    if (this.paused) return;
     const dt = Math.min(this.clock.getDelta(), 0.05);
     const t = this.clock.elapsedTime;
 

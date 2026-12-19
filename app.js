@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v25",
+  settings: "biboo_ai_settings_v26",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v25",
-  savedOutfits: "biboo_saved_outfits_v25"
+  appearance: "biboo_ai_appearance_v26",
+  savedOutfits: "biboo_saved_outfits_v26"
 };
 
 const DEFAULT_SETTINGS = {
@@ -888,8 +888,8 @@ $("toggleChatBtn").onclick = () => { $("chatPanel").classList.toggle("hidden"); 
 $("replayLastBtn").onclick = () => { if (state.lastSpokenText) speak(state.lastSpokenText, state.lastMood); };
 $("clearChatBtn").onclick = () => { stopAudio(); state.messages = []; save(KEYS.messages, []); renderMessages(); };
 
-$("openStudioBtn").onclick = () => { $("backdrop").classList.remove("hidden"); $("studioDrawer").classList.remove("hidden"); };
-const closeStudio = () => { $("backdrop").classList.add("hidden"); $("studioDrawer").classList.add("hidden"); };
+$("openStudioBtn").onclick = () => { $("backdrop").classList.remove("hidden"); $("studioDrawer").classList.remove("hidden"); stage.setPaused(true); };
+const closeStudio = () => { $("backdrop").classList.add("hidden"); $("studioDrawer").classList.add("hidden"); stage.setPaused(false); };
 $("backdrop").onclick = closeStudio;
 $("closeStudioBtn").onclick = closeStudio;
 document.querySelectorAll(".tab-btn").forEach((btn) => {
