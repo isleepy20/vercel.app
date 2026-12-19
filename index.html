@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Candid — An Authentic AI</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="status-dot" id="statusDot" title="Checking connection"></span>
+        <div class="brand-text">
+          <h1 id="aiTitle">Candid</h1>
+          <p id="aiSubtitle">Honest voice. Local memory.</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="icon-btn" id="openMemoryBtn" type="button" aria-label="Memory">
+          Memory <span class="badge" id="memoryCount">0</span>
+        </button>
+        <button class="icon-btn primary-ghost" id="openSettingsBtn" type="button" aria-label="Customize AI">
+          Voice
+        </button>
+      </div>
+    </header>
+
+    <div class="mode-banner hidden" id="modeBanner">
+      <span id="modeBannerText">Running in local Demo Mode — add <code>GEMINI_API_KEY</code> in Vercel to enable live AI replies.</span>
+    </div>
+
+    <main class="chat-scroll" id="chatScroll">
+      <section class="empty-state" id="emptyState">
+        <div class="empty-mark">✦</div>
+        <h2 id="welcomeHeading">Talk straight. Skip the script.</h2>
+        <p id="welcomeCopy">
+          No stiff corporate phrasing, no fake flattery. Customize my voice, drop in your own notes,
+          and save memories you want me to carry forward.
+        </p>
+        <div class="starter-row" id="starterRow">
+          <button type="button" class="starter-chip" data-prompt="Be honest—what makes an AI actually feel authentic instead of fake?">
+            What makes AI feel authentic?
+          </button>
+          <button type="button" class="starter-chip" data-prompt="Help me figure out what I want this site to stand for. Ask me 3 sharp questions.">
+            Define this site's voice
+          </button>
+          <button type="button" class="starter-chip" data-prompt="Push back on an idea I'm excited about—without sugarcoating it.">
+            Give me real pushback
+          </button>
+        </div>
+      </section>
+
+      <div class="messages" id="messages" aria-live="polite"></div>
+    </main>
+
+    <footer class="composer-wrap">
+      <form class="composer" id="chatForm">
+        <textarea
+          id="chatInput"
+          rows="1"
+          placeholder="Say what's actually on your mind..."
+          autocomplete="off"
+        ></textarea>
+        <button type="submit" class="send-btn" id="sendBtn" aria-label="Send message">
+          ↑
+        </button>
+      </form>
+      <div class="composer-meta">
+        <span id="modelTag">Checking API...</span>
+        <div class="meta-links">
+          <button type="button" class="text-btn" id="exportBtn">Export chat</button>
+          <button type="button" class="text-btn danger" id="clearChatBtn">Clear</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Backdrop -->
+  <div class="backdrop hidden" id="backdrop"></div>
+
+  <!-- Voice & Personality Drawer -->
+  <aside class="drawer hidden" id="settingsDrawer" aria-label="Voice and personality settings">
+    <div class="drawer-header">
+      <h2>Voice &amp; Soul</h2>
+      <button type="button" class="close-btn" data-close="settingsDrawer" aria-label="Close">×</button>
+    </div>
+    <div class="drawer-body">
+      <label class="field">
+        <span>AI Name</span>
+        <input type="text" id="settingName" maxlength="32" placeholder="Candid" />
+      </label>
+
+      <label class="field">
+        <span>Preset Vibe</span>
+        <select id="settingPreset">
+          <option value="candid">Candid Peer — grounded, direct, zero fluff</option>
+          <option value="journal">Thoughtful Journal — calm, reflective, observant</option>
+          <option value="creative">Honest Creative — sharp, playful, opinionated</option>
+          <option value="guide">Site Guide — warm, clear, helpful to visitors</option>
+        </select>
+      </label>
+
+      <div class="sliders">
+        <label class="slider-field">
+          <div class="slider-top"><span>Directness</span><strong id="directnessVal">4</strong></div>
+          <input type="range" id="settingDirectness" min="1" max="5" step="1" value="4" />
+        </label>
+        <label class="slider-field">
+          <div class="slider-top"><span>Warmth</span><strong id="warmthVal">4</strong></div>
+          <input type="range" id="settingWarmth" min="1" max="5" step="1" value="4" />
+        </label>
+        <label class="slider-field">
+          <div class="slider-top"><span>Light Humor</span><strong id="humorVal">2</strong></div>
+          <input type="range" id="settingHumor" min="1" max="5" step="1" value="2" />
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Core Ground Rules</span>
+        <textarea id="settingPrompt" rows="4" placeholder="How should it think, talk, and set boundaries?"></textarea>
+      </label>
+
+      <label class="field">
+        <span>Personal Context / Writing Samples</span>
+        <textarea id="settingContext" rows="5" placeholder="Paste your bio, values, project details, or a few paragraphs of your own writing so it feels grounded in real substance."></textarea>
+      </label>
+    </div>
+    <div class="drawer-footer">
+      <button type="button" class="btn-secondary" id="resetSettingsBtn">Reset defaults</button>
+      <button type="button" class="btn-primary" id="saveSettingsBtn">Save voice</button>
+    </div>
+  </aside>
+
+  <!-- Memory Drawer -->
+  <aside class="drawer hidden" id="memoryDrawer" aria-label="Saved memories">
+    <div class="drawer-header">
+      <h2>Memory</h2>
+      <button type="button" class="close-btn" data-close="memoryDrawer" aria-label="Close">×</button>
+    </div>
+    <div class="drawer-body">
+      <p class="helper-copy">
+        Saved locally in this browser. Every note here is shared with your AI at the start of each reply so conversations feel continuous.
+      </p>
+      <form class="memory-add" id="memoryForm">
+        <input type="text" id="memoryInput" maxlength="240" placeholder="Add a fact, preference, or goal to remember..." />
+        <button type="submit" class="btn-primary">Add</button>
+      </form>
+      <ul class="memory-list" id="memoryList"></ul>
+    </div>
+    <div class="drawer-footer">
+      <button type="button" class="btn-secondary danger-outline" id="clearMemoryBtn">Clear all memories</button>
+    </div>
+  </aside>
+
+  <script src="app.js"></script>
+</body>
+</html>
