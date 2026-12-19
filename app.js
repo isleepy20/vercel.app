@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v26",
+  settings: "biboo_ai_settings_v27",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v26",
-  savedOutfits: "biboo_saved_outfits_v26"
+  appearance: "biboo_ai_appearance_v27",
+  savedOutfits: "biboo_saved_outfits_v27"
 };
 
 const DEFAULT_SETTINGS = {
@@ -105,6 +105,7 @@ function stopAudio() {
   clearInterval(talkTimer);
   talkTimer = null;
   if (analyserRaf) { cancelAnimationFrame(analyserRaf); analyserRaf = null; }
+  speakSessionId += 1;
   if (kokoroWorker) { try { kokoroWorker.postMessage({ type: "cancel" }); } catch {} }
   try { ttsAudio.pause(); ttsAudio.currentTime = 0; } catch {}
   if ("speechSynthesis" in window) { try { window.speechSynthesis.cancel(); } catch {} }
@@ -267,30 +268,19 @@ function ensureKokoro() {
   });
 }
 
-async function speakKokoro(text, mood = "calm") {
-  pauseMicForSpeech();
-  try {
-    await ensureKokoro();
-    const cleaned = String(text || "").replace(/[*_`#>~]/g, "").replace(/\s+/g, " ").trim();
-    if (!cleaned) { stopAudio(); return; }
-    showCaption(cleaned);
-    const voice = state.settings.kokoroVoice || "af_heart";
-    const cacheKey = `${voice}::${cleaned}`;
+function splitIntoFastChunks(text) {
+  const parts = String(text || "")
+    .replace(/[*_`#>~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length ? parts : [];
+}
 
-    let wavBlob = previewCache.get(cacheKey);
-    if (!wavBlob) {
-      $("voiceTestStatus").textContent = `Synthesizing (${voice}) in background…`;
-      const id = ++kokoroReqId;
-      wavBlob = await new Promise((resolve, reject) => {
-        kokoroPending.set(id, { resolve, reject });
-        getKokoroWorker().postMessage({ type: "generate", id, text: cleaned, voice });
-      });
-      if (cleaned.length < 180) {
-        if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value);
-        previewCache.set(cacheKey, wavBlob);
-      }
-    }
-
+function playWavBlob(wavBlob, mood) {
+  return new Promise((resolve) => {
     if (activeUrl) URL.revokeObjectURL(activeUrl);
     activeUrl = URL.createObjectURL(wavBlob);
     ttsAudio.src = activeUrl;
@@ -304,16 +294,62 @@ async function speakKokoro(text, mood = "calm") {
       analyserRaf = requestAnimationFrame(tick);
     };
     ttsAudio.onplay = () => { analyserRaf = requestAnimationFrame(tick); };
-    ttsAudio.onended = () => stopAudio();
-    ttsAudio.onerror = () => stopAudio();
+    ttsAudio.onended = () => resolve();
+    ttsAudio.onerror = () => resolve();
+    ttsAudio.play().catch(() => resolve());
+  });
+}
+
+let speakSessionId = 0;
+
+async function speakKokoro(text, mood = "calm") {
+  pauseMicForSpeech();
+  const mySession = ++speakSessionId;
+  try {
+    await ensureKokoro();
+    if (mySession !== speakSessionId) return;
+    const chunks = splitIntoFastChunks(text);
+    if (!chunks.length) { stopAudio(); return; }
+
+    const voice = state.settings.kokoroVoice || "af_heart";
+    showCaption(chunks.join(" "));
+
+    // Kick off ALL sentence chunks right away in FIFO order so Chunk 2 renders while Chunk 1 plays!
+    const chunkPromises = chunks.map((chunk) => {
+      const cacheKey = `${voice}::${chunk}`;
+      const cached = previewCache.get(cacheKey);
+      if (cached) return Promise.resolve(cached);
+      const id = ++kokoroReqId;
+      return new Promise((resolve, reject) => {
+        kokoroPending.set(id, { resolve, reject });
+        getKokoroWorker().postMessage({ type: "generate", id, text: chunk, voice });
+      }).then((blob) => {
+        if (chunk.length < 180) {
+          if (previewCache.size > 30) previewCache.delete(previewCache.keys().next().value);
+          previewCache.set(cacheKey, blob);
+        }
+        return blob;
+      });
+    });
+
     talkTimer = setInterval(() => {
       if (!state.isSpeaking) return;
       stage.playGesture(pickTalkGesture(mood), 2.4);
     }, 3000);
-    $("voiceTestStatus").textContent = `Speaking Kokoro (${voice}) · Free`;
-    await ttsAudio.play();
+
+    for (let i = 0; i < chunkPromises.length; i++) {
+      if (mySession !== speakSessionId) return;
+      $("voiceTestStatus").textContent = i === 0
+        ? `Preparing first words (${voice})…`
+        : `Speaking Kokoro (${voice}) · Part ${i + 1}/${chunkPromises.length}`;
+      const blob = await chunkPromises[i];
+      if (mySession !== speakSessionId) return;
+      $("voiceTestStatus").textContent = `Speaking Kokoro (${voice}) · Free`;
+      await playWavBlob(blob, mood);
+    }
+    if (mySession === speakSessionId) stopAudio();
   } catch (err) {
-    if (err?.message === "Cancelled") return;
+    if (err?.message === "Cancelled" || mySession !== speakSessionId) return;
     const msg = `Kokoro error: ${err?.message || "Could not load model"}`;
     $("voiceTestStatus").textContent = msg;
     showCaption(msg);

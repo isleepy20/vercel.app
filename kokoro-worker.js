@@ -5,7 +5,8 @@ let tts = null;
 let loadPromise = null;
 let activeId = null;
 let busy = false;
-let latestJob = null;
+let queue = [];
+let generationEpoch = 0;
 
 async function ensureLoaded() {
   if (tts) {
@@ -26,7 +27,7 @@ async function ensureLoaded() {
     if (!KokoroTTS) throw new Error("KokoroTTS export missing.");
 
     tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
-      dtype: "q8",
+      dtype: "q4",
       device: "wasm",
       progress_callback: (p) => {
         if (p && p.status === "progress" && p.total > 0) {
@@ -48,26 +49,29 @@ async function ensureLoaded() {
 }
 
 async function processQueue() {
-  if (busy || !latestJob) return;
+  if (busy || queue.length === 0) return;
   busy = true;
-  const job = latestJob;
-  latestJob = null;
-  activeId = job.id;
+  const job = queue.shift();
 
   try {
     const engine = await ensureLoaded();
-    // If user already picked a newer voice/text while loading, skip stale job!
-    if (latestJob) return;
+    if (job.epoch !== generationEpoch) {
+      self.postMessage({ type: "cancelled", id: job.id });
+      return;
+    }
     const result = await engine.generate(job.text, { voice: job.voice || "af_heart" });
+    if (job.epoch !== generationEpoch) {
+      self.postMessage({ type: "cancelled", id: job.id });
+      return;
+    }
     const samples = result.audio instanceof Float32Array ? result.audio : new Float32Array(result.audio);
     const sampleRate = result.sampling_rate || 24000;
     self.postMessage({ type: "pcm", id: job.id, voice: job.voice, samples, sampleRate }, [samples.buffer]);
   } catch (err) {
     self.postMessage({ type: "error", id: job.id, error: err?.message || "Kokoro synthesis error." });
   } finally {
-    activeId = null;
     busy = false;
-    if (latestJob) setTimeout(processQueue, 16);
+    if (queue.length > 0) setTimeout(processQueue, 4);
   }
 }
 
@@ -80,15 +84,13 @@ self.onmessage = async (event) => {
     return;
   }
   if (msg.type === "cancel") {
-    latestJob = null;
+    generationEpoch += 1;
+    queue.forEach((j) => self.postMessage({ type: "cancelled", id: j.id }));
+    queue = [];
     return;
   }
   if (msg.type === "generate") {
-    // Replace any queued stale job with only the newest request (never runs 2 ONNX calls concurrently!)
-    if (latestJob) {
-      self.postMessage({ type: "cancelled", id: latestJob.id });
-    }
-    latestJob = { id: msg.id, text: msg.text, voice: msg.voice };
+    queue.push({ id: msg.id, text: msg.text, voice: msg.voice, epoch: msg.epoch ?? generationEpoch });
     processQueue();
   }
 };
