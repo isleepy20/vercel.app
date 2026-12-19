@@ -6,13 +6,13 @@ const ALLOWED_VOICES = new Set([
 ]);
 
 const MOOD_STYLES = {
-  happy: "Warm, bright, cheerful, steady conversational pace, flowing smoothly between sentences with minimal pauses.",
-  playful: "Playful, lively, relaxed, steady flow with minimal pauses between sentences.",
-  curious: "Curious, engaged, natural, smooth continuous flow.",
-  calm: "Calm, soft, smooth, steady pace with minimal pauses between sentences.",
-  thinking: "Thoughtful, smooth, natural conversational pace without awkward stops.",
-  surprised: "Expressive, natural, smooth flow.",
-  shy: "Soft, warm, gentle, flowing naturally."
+  happy: "Speak in one smooth, continuous, cheerful flow with minimal pauses between words and sentences.",
+  playful: "Speak playfully and smoothly in one continuous connected flow with no awkward stops.",
+  curious: "Speak curiously and naturally in one smooth continuous flow.",
+  calm: "Speak warmly, smoothly, and continuously with minimal breath pauses between sentences.",
+  thinking: "Speak thoughtfully and smoothly without pausing between words.",
+  surprised: "Speak expressively in one smooth connected flow.",
+  shy: "Speak softly and smoothly in one continuous flow."
 };
 
 export default async function handler(req, res) {
@@ -28,12 +28,13 @@ export default async function handler(req, res) {
 
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
-    // Smooth punctuation so TTS doesn't insert long awkward pauses between sentences
+    // Strip markdown & collapse pause-causing punctuation so TTS flows continuously
     const rawText = String(body.text || "")
       .replace(/[*_`#>~]/g, "")
       .replace(/\s*\n+\s*/g, " ")
-      .replace(/\.{2,}/g, ", ")
-      .replace(/\s*—\s*/g, ", ")
+      .replace(/\.{2,}/g, " ")
+      .replace(/\s*[—–;:]\s*/g, " ")
+      .replace(/,\s+/g, " ")
       .replace(/\s{2,}/g, " ")
       .trim()
       .slice(0, 1200);
@@ -45,7 +46,7 @@ export default async function handler(req, res) {
     const voiceName = ALLOWED_VOICES.has(body.voice) ? body.voice : "Kore";
     const baseStyle = MOOD_STYLES[body.mood] || MOOD_STYLES.calm;
     const style = (body.style && String(body.style).trim())
-      ? `${String(body.style).trim()}. Speak smoothly and continuously with minimal pauses between sentences.`
+      ? `${String(body.style).trim()}. ${baseStyle}`
       : baseStyle;
 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(DEFAULT_TTS_MODEL)}:generateContent?key=${encodeURIComponent(apiKey)}`;
