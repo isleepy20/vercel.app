@@ -1,12 +1,12 @@
-# Mina — 3D VTuber AI (v2)
+# Biboo — 3D VTuber AI Studio (v3)
 
-A glassmorphic 3D VTuber AI studio built for Vercel + GitHub with zero build step.
+## What's included
+- **Your real 3D model**: `models/KosekiBijou_SleepSuit_sk3fb.glb` (all 5 PNG textures are already embedded inside the `.glb`, so you don't need to upload the separate PNGs).
+- **Studio-quality natural voice (`api/tts.js`)**: Powered by **Gemini 3.8 Flash TTS** (`gemini-3.8-flash-tts`) returning clean 24 kHz WAV audio using the **exact same `GEMINI_API_KEY`** you already saved in Vercel—no scratchy browser speech!
+- **9 natural female voices**: Kore, Aoede, Autonoe, Despina, Sulafat, Vindemiatrix, Callirrhoe, Zephyr, Achernar—selectable in **Voice & Soul**.
 
-## What's new in v2
-- **Interactive 3D female VTuber avatar (`avatar.js`)**: orbit, zoom in/out with scroll/pinch or camera preset buttons, natural blinking, eye/head tracking, breathing/hair sway, mood expressions, and real-time mouth **lip-sync** when speaking.
-- **Natural spoken voice**: Web Speech API voice picker, speed/pitch sliders, and mute toggle.
-- **Full customization**: switch Studio Backdrops (Midnight Neon, Soft Sakura, Warm Lo-Fi, Obsidian), hair/eye/outfit colors, and even upload your own `.vrm` VTuber model (from VRoid Studio, etc.).
-- **Mood-synced replies (`api/chat.js`)**: Gemini automatically returns a subtle mood tag stripped before display/speech so her expressions match her tone.
+## Honest note about mouth movement
+The uploaded `KosekiBijou_SleepSuit_sk3fb.glb` Sketchfab export is a **static mesh** (no jaw bones or facial morph targets inside the file). It spins, zooms, breathes gently, and pulses its studio halo + caption equalizer in sync with the real audio volume. If you ever get a rigged `.vrm` model (with mouth blendshapes), drop it into **Stage → Upload .VRM / .GLB** and real 3D mouth lip-sync & blinking turn on automatically.
 
-## How to update your existing Vercel site
-Replace the files at the top level of your `isleepy20/vercel.app` GitHub repo with the unzipped files from `candid-ai-v2-vtuber.zip` (`index.html`, `styles.css`, `app.js`, `avatar.js`, `package.json`, `vercel.json`, and `api/chat.js`). Your existing `GEMINI_API_KEY` stays saved in Vercel and updates automatically!
+## Update your GitHub repo (`isleepy20/vercel.app`)
+Upload everything inside this unzipped folder right to the top level of your repo (including `api/tts.js` and `models/KosekiBijou_SleepSuit_sk3fb.glb`). Your existing `GEMINI_API_KEY` on Vercel works immediately for both chat and studio voice!

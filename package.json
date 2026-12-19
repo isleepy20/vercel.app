@@ -1,9 +1,9 @@
 {
-  "name": "candid-vtuber-ai",
-  "version": "2.0.0",
+  "name": "bijou-vtuber-ai",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "Interactive 3D VTuber AI website with lip-sync, voice, custom themes, and optional .vrm upload—ready for Vercel.",
+  "description": "3D VTuber AI studio using KosekiBijou_SleepSuit_sk3fb.glb + natural Gemini 3.8 Flash TTS voice.",
   "engines": {
     "node": ">=18"
   }

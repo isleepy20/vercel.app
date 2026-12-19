@@ -2,41 +2,33 @@ import { VTuberStage } from "./avatar.js";
 
 const STORAGE_KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "candid_ai_settings_v2",
+  settings: "bijou_ai_settings_v3",
   memories: "candid_ai_memories_v1",
-  appearance: "candid_ai_appearance_v2"
+  appearance: "bijou_ai_appearance_v3"
 };
 
 const DEFAULT_SETTINGS = {
-  name: "Mina",
+  name: "Biboo",
   preset: "vtuber",
   directness: 4,
   warmth: 4,
   humor: 3,
   speechEnabled: true,
-  voiceName: "",
-  speechRate: 1.0,
-  speechPitch: 1.12,
+  useStudioTts: true,
+  ttsVoice: "Kore",
+  voiceStyle: "",
   systemPrompt:
-    "Sound like a real person talking on mic—warm, candid, expressive, and natural. Skip corporate filler and keep replies punchy unless asked to go deep.",
+    "Sound warm, natural, playful, and genuinely human—like a real VTuber talking live on mic. Skip corporate filler and keep replies concise unless asked to go deep.",
   contextNotes: ""
 };
 
 const DEFAULT_APPEARANCE = {
-  theme: "neon",
-  hairColor: "#f4b8c8",
-  eyeColor: "#7c6cff",
-  outfitColor: "#ff6b9d"
+  theme: "bijou",
+  brightness: 1.15,
+  motionEnabled: true
 };
 
-const PRESET_SUBTITLES = {
-  vtuber: "Live VTuber Companion",
-  candid: "Honest Voice · 3D Avatar",
-  streamer: "Playful Co-Host",
-  confidante: "Calm & Real"
-};
-
-let state = {
+const state = {
   messages: loadJson(STORAGE_KEYS.messages, []),
   settings: { ...DEFAULT_SETTINGS, ...loadJson(STORAGE_KEYS.settings, {}) },
   appearance: { ...DEFAULT_APPEARANCE, ...loadJson(STORAGE_KEYS.appearance, {}) },
@@ -44,13 +36,15 @@ let state = {
   apiConfigured: false,
   modelName: "checking",
   busy: false,
-  tracking: true
+  lastSpokenText: "",
+  lastMood: "calm"
 };
 
 const el = {
+  loaderOverlay: document.getElementById("loaderOverlay"),
+  loaderText: document.getElementById("loaderText"),
   statusDot: document.getElementById("statusDot"),
   aiTitle: document.getElementById("aiTitle"),
-  aiSubtitle: document.getElementById("aiSubtitle"),
   emptyName: document.getElementById("emptyName"),
   moodPill: document.getElementById("moodPill"),
   memoryCount: document.getElementById("memoryCount"),
@@ -67,19 +61,29 @@ const el = {
   captionText: document.getElementById("captionText"),
   toggleSpeechBtn: document.getElementById("toggleSpeechBtn"),
   speechIcon: document.getElementById("speechIcon"),
+  speechLabel: document.getElementById("speechLabel"),
   toggleChatBtn: document.getElementById("toggleChatBtn"),
   openAvatarBtn: document.getElementById("openAvatarBtn"),
   openMemoryBtn: document.getElementById("openMemoryBtn"),
   openSettingsBtn: document.getElementById("openSettingsBtn"),
   backdrop: document.getElementById("backdrop"),
+  replayLastBtn: document.getElementById("replayLastBtn"),
   exportBtn: document.getElementById("exportBtn"),
   clearChatBtn: document.getElementById("clearChatBtn"),
   zoomInBtn: document.getElementById("zoomInBtn"),
   zoomOutBtn: document.getElementById("zoomOutBtn"),
-  trackToggleBtn: document.getElementById("trackToggleBtn"),
-  vrmUploadInput: document.getElementById("vrmUploadInput"),
-  resetAvatarModelBtn: document.getElementById("resetAvatarModelBtn"),
-  vrmStatus: document.getElementById("vrmStatus"),
+  settingLight: document.getElementById("settingLight"),
+  lightVal: document.getElementById("lightVal"),
+  settingMotion: document.getElementById("settingMotion"),
+  modelStatusCopy: document.getElementById("modelStatusCopy"),
+  modelUploadInput: document.getElementById("modelUploadInput"),
+  resetModelBtn: document.getElementById("resetModelBtn"),
+  uploadStatus: document.getElementById("uploadStatus"),
+  settingTtsVoice: document.getElementById("settingTtsVoice"),
+  settingVoiceStyle: document.getElementById("settingVoiceStyle"),
+  settingUseStudioTts: document.getElementById("settingUseStudioTts"),
+  testVoiceBtn: document.getElementById("testVoiceBtn"),
+  voiceTestStatus: document.getElementById("voiceTestStatus"),
   settingName: document.getElementById("settingName"),
   settingPreset: document.getElementById("settingPreset"),
   settingDirectness: document.getElementById("settingDirectness"),
@@ -88,12 +92,6 @@ const el = {
   directnessVal: document.getElementById("directnessVal"),
   warmthVal: document.getElementById("warmthVal"),
   humorVal: document.getElementById("humorVal"),
-  settingVoiceName: document.getElementById("settingVoiceName"),
-  settingRate: document.getElementById("settingRate"),
-  settingPitch: document.getElementById("settingPitch"),
-  rateVal: document.getElementById("rateVal"),
-  pitchVal: document.getElementById("pitchVal"),
-  testVoiceBtn: document.getElementById("testVoiceBtn"),
   settingPrompt: document.getElementById("settingPrompt"),
   settingContext: document.getElementById("settingContext"),
   saveSettingsBtn: document.getElementById("saveSettingsBtn"),
@@ -117,132 +115,158 @@ function saveJson(key, val) {
   localStorage.setItem(key, JSON.stringify(val));
 }
 
-// Initialize 3D VTuber Stage
-const stage = new VTuberStage(document.getElementById("avatarCanvas"), state.appearance);
+// 3D Stage
+const stage = new VTuberStage(document.getElementById("avatarCanvas"), {
+  ...state.appearance,
+  onLoadStatus: ({ loading, text, error, label, isVrm }) => {
+    el.loaderOverlay.classList.toggle("hidden", !loading);
+    if (text) el.loaderText.textContent = text;
+    if (error) {
+      el.uploadStatus.textContent = error;
+      el.modelStatusCopy.textContent = error;
+    } else if (label) {
+      el.modelStatusCopy.textContent = isVrm
+        ? `Loaded rigged VRM: ${label} (full real-time mouth lip-sync & blinking active).`
+        : `Loaded GLB: ${label}. Smooth orbit/zoom, gentle breathing, and voice-reactive aura active.`;
+    }
+  }
+});
 
-// Speech + Lip-sync engine
-let lipPulseTimer = null;
-function stopSpeaking() {
+// High-quality Web Audio player with real-time amplitude analysis
+let audioCtx = null;
+let activeAudio = null;
+let activeObjectUrl = null;
+let analyserRaf = null;
+
+function stopAudio() {
+  if (analyserRaf) {
+    cancelAnimationFrame(analyserRaf);
+    analyserRaf = null;
+  }
+  if (activeAudio) {
+    activeAudio.pause();
+    activeAudio.currentTime = 0;
+    activeAudio = null;
+  }
+  if (activeObjectUrl) {
+    URL.revokeObjectURL(activeObjectUrl);
+    activeObjectUrl = null;
+  }
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
   }
-  clearInterval(lipPulseTimer);
-  lipPulseTimer = null;
-  stage.setSpeakingLevel(0);
+  stage.setSpeakingEnergy(0);
   el.captionBar.classList.add("hidden");
 }
 
-function pickPreferredFemaleVoice(voices) {
-  if (state.settings.voiceName) {
-    const saved = voices.find((v) => v.name === state.settings.voiceName);
-    if (saved) return saved;
-  }
-  const preferred = [
-    /Google US English/i,
-    /Samantha/i,
-    /Aria/i,
-    /Jenny/i,
-    /Sonia/i,
-    /Zira/i,
-    /Ava/i,
-    /Female/i
-  ];
-  for (const rx of preferred) {
-    const match = voices.find((v) => rx.test(v.name));
-    if (match) return match;
-  }
-  return voices.find((v) => /^en/i.test(v.lang)) || voices[0] || null;
+function showCaption(text) {
+  el.captionText.textContent = text.length > 130 ? `${text.slice(0, 127)}...` : text;
+  el.captionBar.classList.remove("hidden");
 }
 
-function populateVoices() {
-  if (!("speechSynthesis" in window)) return;
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return;
-  el.settingVoiceName.innerHTML = "";
-  const autoOpt = document.createElement("option");
-  autoOpt.value = "";
-  autoOpt.textContent = "Auto (natural female voice)";
-  el.settingVoiceName.appendChild(autoOpt);
+async function speakWithStudioTTS(text, mood = "calm") {
+  if (!state.settings.speechEnabled || !text) return;
+  stopAudio();
+  state.lastSpokenText = text;
+  state.lastMood = mood;
 
-  voices.forEach((v) => {
-    const opt = document.createElement("option");
-    opt.value = v.name;
-    opt.textContent = `${v.name} (${v.lang})`;
-    if (v.name === state.settings.voiceName) opt.selected = true;
-    el.settingVoiceName.appendChild(opt);
-  });
-}
-
-if ("speechSynthesis" in window) {
-  populateVoices();
-  window.speechSynthesis.addEventListener("voiceschanged", populateVoices);
-}
-
-function speakText(text) {
-  if (!state.settings.speechEnabled || !("speechSynthesis" in window) || !text) {
+  if (!state.settings.useStudioTts) {
     return;
   }
-  stopSpeaking();
 
-  const clean = text.replace(/[*_`#>]/g, "").trim();
-  const utter = new SpeechSynthesisUtterance(clean);
-  const voices = window.speechSynthesis.getVoices();
-  const voice = pickPreferredFemaleVoice(voices);
-  if (voice) utter.voice = voice;
-  utter.rate = Number(state.settings.speechRate || 1.0);
-  utter.pitch = Number(state.settings.speechPitch || 1.12);
+  try {
+    showCaption(text);
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        mood,
+        voice: state.settings.ttsVoice || "Kore",
+        style: state.settings.voiceStyle || ""
+      })
+    });
 
-  el.captionText.textContent = clean.length > 130 ? `${clean.slice(0, 127)}...` : clean;
-  el.captionBar.classList.remove("hidden");
-  stage.setSpeakingLevel(0.85);
+    if (!res.ok) {
+      el.captionBar.classList.add("hidden");
+      const errData = await res.json().catch(() => ({}));
+      el.voiceTestStatus.textContent = errData.error || `Studio TTS error (${res.status}).`;
+      return;
+    }
 
-  lipPulseTimer = setInterval(() => {
-    stage.setSpeakingLevel(0.55 + Math.random() * 0.45);
-  }, 110);
+    const blob = await res.blob();
+    activeObjectUrl = URL.createObjectURL(blob);
+    const audio = new Audio(activeObjectUrl);
+    activeAudio = audio;
 
-  utter.onboundary = () => {
-    stage.setSpeakingLevel(0.95);
-  };
-  utter.onend = () => stopSpeaking();
-  utter.onerror = () => stopSpeaking();
+    // Attach Web Audio Analyser for real syllable-accurate amplitude pulse
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") await audioCtx.resume();
+      const src = audioCtx.createMediaElementSource(audio);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      analyser.connect(audioCtx.destination);
 
-  window.speechSynthesis.speak(utter);
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!activeAudio || activeAudio.paused || activeAudio.ended) {
+          stage.setSpeakingEnergy(0);
+          return;
+        }
+        analyser.getByteFrequencyData(bins);
+        let sum = 0;
+        for (let i = 2; i < 36; i++) sum += bins[i];
+        const avg = sum / (34 * 255);
+        stage.setSpeakingEnergy(Math.min(1, avg * 2.6));
+        analyserRaf = requestAnimationFrame(tick);
+      };
+      audio.addEventListener("play", () => {
+        analyserRaf = requestAnimationFrame(tick);
+      });
+    } catch {
+      // Fallback gentle pulse if AudioContext blocked
+      stage.setSpeakingEnergy(0.65);
+    }
+
+    audio.addEventListener("ended", () => stopAudio());
+    audio.addEventListener("error", () => stopAudio());
+    el.voiceTestStatus.textContent = `Speaking with ${state.settings.ttsVoice} (Gemini Studio Voice)`;
+    await audio.play();
+  } catch {
+    el.captionBar.classList.add("hidden");
+    el.voiceTestStatus.textContent = "Couldn't reach /api/tts yet — deploy to Vercel with GEMINI_API_KEY.";
+  }
 }
 
 function applyBranding() {
-  const name = state.settings.name || "Mina";
+  const name = state.settings.name || "Biboo";
   el.aiTitle.textContent = name;
   el.emptyName.textContent = name;
-  el.aiSubtitle.textContent = PRESET_SUBTITLES[state.settings.preset] || PRESET_SUBTITLES.vtuber;
   document.title = `${name} — 3D VTuber AI`;
-  document.body.dataset.theme = state.appearance.theme || "neon";
+  document.body.dataset.theme = state.appearance.theme || "bijou";
   el.speechIcon.textContent = state.settings.speechEnabled ? "🔊" : "🔇";
+  el.speechLabel.textContent = state.settings.speechEnabled ? "Voice On" : "Muted";
   el.memoryCount.textContent = String(state.memories.length);
-  highlightSwatches();
-}
-
-function highlightSwatches() {
-  document.querySelectorAll("[data-theme]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.theme === state.appearance.theme);
-  });
-  document.querySelectorAll("[data-hair]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.hair === state.appearance.hairColor);
-  });
-  document.querySelectorAll("[data-eye]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.eye === state.appearance.eyeColor);
-  });
-  document.querySelectorAll("[data-outfit]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.outfit === state.appearance.outfitColor);
+  document.querySelectorAll("[data-theme]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.theme === state.appearance.theme);
   });
 }
 
 function setMood(mood) {
-  const label = mood || "calm";
-  el.moodPill.textContent = label;
-  stage.setMood(label);
+  const m = mood || "calm";
+  el.moodPill.textContent = m;
+  stage.setMood(m);
 }
 
-function syncSettingsForm() {
+function syncForms() {
+  el.settingLight.value = state.appearance.brightness;
+  el.lightVal.textContent = Number(state.appearance.brightness).toFixed(2);
+  el.settingMotion.checked = state.appearance.motionEnabled !== false;
+  el.settingTtsVoice.value = state.settings.ttsVoice || "Kore";
+  el.settingVoiceStyle.value = state.settings.voiceStyle || "";
+  el.settingUseStudioTts.checked = state.settings.useStudioTts !== false;
   el.settingName.value = state.settings.name;
   el.settingPreset.value = state.settings.preset;
   el.settingDirectness.value = state.settings.directness;
@@ -251,13 +275,8 @@ function syncSettingsForm() {
   el.directnessVal.textContent = state.settings.directness;
   el.warmthVal.textContent = state.settings.warmth;
   el.humorVal.textContent = state.settings.humor;
-  el.settingRate.value = state.settings.speechRate;
-  el.settingPitch.value = state.settings.speechPitch;
-  el.rateVal.textContent = Number(state.settings.speechRate).toFixed(2);
-  el.pitchVal.textContent = Number(state.settings.speechPitch).toFixed(2);
   el.settingPrompt.value = state.settings.systemPrompt;
   el.settingContext.value = state.settings.contextNotes;
-  populateVoices();
 }
 
 function renderMessages() {
@@ -265,16 +284,13 @@ function renderMessages() {
   el.emptyState.classList.toggle("hidden", state.messages.length > 0);
   for (const m of state.messages) {
     const wrap = document.createElement("div");
-    wrap.className = `msg ${m.role}${m.demo ? " demo-msg" : ""}${m.error ? " error-msg" : ""}`;
-
+    wrap.className = `msg ${m.role}${m.error ? " error-msg" : ""}`;
     const role = document.createElement("span");
     role.className = "msg-role";
-    role.textContent = m.role === "user" ? "You" : `${state.settings.name}${m.demo ? " · Demo" : ""}`;
-
+    role.textContent = m.role === "user" ? "You" : state.settings.name;
     const bubble = document.createElement("div");
     bubble.className = "msg-bubble";
     bubble.textContent = m.content;
-
     wrap.append(role, bubble);
     el.messages.appendChild(wrap);
   }
@@ -329,13 +345,13 @@ async function checkStatus() {
     state.modelName = data.model || "gemini-3.5-flash-lite";
   } catch {
     state.apiConfigured = false;
-    state.modelName = "demo-mode";
+    state.modelName = "demo";
   }
 
   if (state.apiConfigured) {
     el.statusDot.className = "status-dot live";
     el.modeBanner.classList.add("hidden");
-    el.modelTag.textContent = `Live · ${state.modelName}`;
+    el.modelTag.textContent = `Live · ${state.modelName} + Studio TTS`;
   } else {
     el.statusDot.className = "status-dot demo";
     el.modeBanner.classList.remove("hidden");
@@ -372,27 +388,27 @@ async function sendMessage(rawText) {
     const data = await res.json().catch(() => ({}));
 
     if (res.status === 503 && data.demo) {
-      const demoReply = `Hey! I'm ${state.settings.name}, running in Demo Mode right now. Add GEMINI_API_KEY in Vercel to hear my real live answers!`;
-      state.messages[typingIdx] = { role: "assistant", content: demoReply, demo: true };
+      const msg = "Demo Mode is active right now—add GEMINI_API_KEY on Vercel to turn on live chat and natural studio voice.";
+      state.messages[typingIdx] = { role: "assistant", content: msg };
       setMood("playful");
-      speakText(demoReply);
     } else if (!res.ok) {
       state.messages[typingIdx] = {
         role: "assistant",
-        content: `Couldn't reach the backend: ${data.error || `HTTP ${res.status}`}`,
+        content: `Backend error: ${data.error || `HTTP ${res.status}`}`,
         error: true
       };
       setMood("surprised");
     } else {
       state.messages[typingIdx] = { role: "assistant", content: data.reply };
       setMood(data.mood || "happy");
-      speakText(data.reply);
+      speakWithStudioTTS(data.reply, data.mood || "calm");
     }
   } catch {
-    const fallback = `Hey! I'm ${state.settings.name} in local preview. Once deployed with GEMINI_API_KEY on Vercel, we'll chat live!`;
-    state.messages[typingIdx] = { role: "assistant", content: fallback, demo: true };
-    setMood("playful");
-    speakText(fallback);
+    state.messages[typingIdx] = {
+      role: "assistant",
+      content: "Couldn't reach the server right now. Check that this site is live on Vercel.",
+      error: true
+    };
   } finally {
     saveJson(STORAGE_KEYS.messages, state.messages);
     renderMessages();
@@ -406,28 +422,25 @@ function autoResize() {
   el.chatInput.style.height = `${Math.min(el.chatInput.scrollHeight, 120)}px`;
 }
 
-// Event bindings
-el.chatForm.addEventListener("submit", (e) => {
-  e.preventDefault();
-  sendMessage(el.chatInput.value);
-});
+// Events
+el.chatForm.addEventListener("submit", (e) => { e.preventDefault(); sendMessage(el.chatInput.value); });
 el.chatInput.addEventListener("input", autoResize);
 el.chatInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    sendMessage(el.chatInput.value);
-  }
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(el.chatInput.value); }
 });
-
-document.querySelectorAll(".starter-chip").forEach((chip) => {
-  chip.addEventListener("click", () => sendMessage(chip.dataset.prompt || chip.textContent));
+document.querySelectorAll(".starter-chip").forEach((c) => {
+  c.addEventListener("click", () => sendMessage(c.dataset.prompt || c.textContent));
 });
 
 el.toggleSpeechBtn.addEventListener("click", () => {
   state.settings.speechEnabled = !state.settings.speechEnabled;
   saveJson(STORAGE_KEYS.settings, state.settings);
-  if (!state.settings.speechEnabled) stopSpeaking();
+  if (!state.settings.speechEnabled) stopAudio();
   applyBranding();
+});
+
+el.replayLastBtn.addEventListener("click", () => {
+  if (state.lastSpokenText) speakWithStudioTTS(state.lastSpokenText, state.lastMood);
 });
 
 el.toggleChatBtn.addEventListener("click", () => {
@@ -437,97 +450,66 @@ el.toggleChatBtn.addEventListener("click", () => {
 
 el.zoomInBtn.addEventListener("click", () => stage.zoom(-0.35));
 el.zoomOutBtn.addEventListener("click", () => stage.zoom(0.35));
-document.querySelectorAll("[data-cam]").forEach((btn) => {
-  btn.addEventListener("click", () => stage.setCameraPreset(btn.dataset.cam));
-});
-el.trackToggleBtn.addEventListener("click", () => {
-  state.tracking = !state.tracking;
-  stage.setTracking(state.tracking);
-  el.trackToggleBtn.classList.toggle("active", state.tracking);
+document.querySelectorAll("[data-cam]").forEach((b) => {
+  b.addEventListener("click", () => stage.setCameraPreset(b.dataset.cam));
 });
 
-// Avatar Customization
-document.querySelectorAll("[data-theme]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    state.appearance.theme = btn.dataset.theme;
+document.querySelectorAll("[data-theme]").forEach((b) => {
+  b.addEventListener("click", () => {
+    state.appearance.theme = b.dataset.theme;
     saveJson(STORAGE_KEYS.appearance, state.appearance);
-    stage.setAppearance({ theme: btn.dataset.theme });
+    stage.applyTheme(b.dataset.theme);
     applyBranding();
   });
 });
-document.querySelectorAll("[data-hair]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    state.appearance.hairColor = btn.dataset.hair;
-    saveJson(STORAGE_KEYS.appearance, state.appearance);
-    stage.setAppearance({ hairColor: btn.dataset.hair });
-    highlightSwatches();
-  });
-});
-document.querySelectorAll("[data-eye]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    state.appearance.eyeColor = btn.dataset.eye;
-    saveJson(STORAGE_KEYS.appearance, state.appearance);
-    stage.setAppearance({ eyeColor: btn.dataset.eye });
-    highlightSwatches();
-  });
-});
-document.querySelectorAll("[data-outfit]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    state.appearance.outfitColor = btn.dataset.outfit;
-    saveJson(STORAGE_KEYS.appearance, state.appearance);
-    stage.setAppearance({ outfitColor: btn.dataset.outfit });
-    highlightSwatches();
-  });
-});
-document.querySelectorAll("[data-mood]").forEach((btn) => {
-  btn.addEventListener("click", () => setMood(btn.dataset.mood));
+
+el.settingLight.addEventListener("input", () => {
+  const v = Number(el.settingLight.value);
+  el.lightVal.textContent = v.toFixed(2);
+  state.appearance.brightness = v;
+  stage.setBrightness(v);
+  saveJson(STORAGE_KEYS.appearance, state.appearance);
 });
 
-el.vrmUploadInput.addEventListener("change", async (e) => {
+el.settingMotion.addEventListener("change", () => {
+  state.appearance.motionEnabled = el.settingMotion.checked;
+  stage.setMotionEnabled(el.settingMotion.checked);
+  saveJson(STORAGE_KEYS.appearance, state.appearance);
+});
+
+el.modelUploadInput.addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
-  el.vrmStatus.textContent = "Loading VRM model...";
-  try {
-    await stage.loadCustomVRM(file);
-    el.vrmStatus.textContent = `Loaded: ${file.name}`;
-    el.resetAvatarModelBtn.classList.remove("hidden");
-  } catch (err) {
-    el.vrmStatus.textContent = `Could not load VRM: ${err.message}`;
-  }
+  el.uploadStatus.textContent = "Loading...";
+  await stage.loadFile(file);
+  el.resetModelBtn.classList.remove("hidden");
+  el.uploadStatus.textContent = `Switched to ${file.name}`;
 });
 
-el.resetAvatarModelBtn.addEventListener("click", () => {
-  stage.resetToBuiltIn();
-  el.resetAvatarModelBtn.classList.add("hidden");
-  el.vrmStatus.textContent = "";
+el.resetModelBtn.addEventListener("click", async () => {
+  await stage.resetToDefault();
+  el.resetModelBtn.classList.add("hidden");
+  el.uploadStatus.textContent = "";
 });
 
-// Drawers
 el.openAvatarBtn.addEventListener("click", () => openDrawer("avatarDrawer"));
-el.openMemoryBtn.addEventListener("click", () => {
-  renderMemories();
-  openDrawer("memoryDrawer");
-});
-el.openSettingsBtn.addEventListener("click", () => {
-  syncSettingsForm();
-  openDrawer("settingsDrawer");
-});
+el.openMemoryBtn.addEventListener("click", () => { renderMemories(); openDrawer("memoryDrawer"); });
+el.openSettingsBtn.addEventListener("click", () => { syncForms(); openDrawer("settingsDrawer"); });
 el.backdrop.addEventListener("click", closeDrawers);
 document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", closeDrawers));
 
-// Settings controls
 el.settingDirectness.addEventListener("input", () => (el.directnessVal.textContent = el.settingDirectness.value));
 el.settingWarmth.addEventListener("input", () => (el.warmthVal.textContent = el.settingWarmth.value));
 el.settingHumor.addEventListener("input", () => (el.humorVal.textContent = el.settingHumor.value));
-el.settingRate.addEventListener("input", () => (el.rateVal.textContent = Number(el.settingRate.value).toFixed(2)));
-el.settingPitch.addEventListener("input", () => (el.pitchVal.textContent = Number(el.settingPitch.value).toFixed(2)));
 
 el.testVoiceBtn.addEventListener("click", () => {
-  state.settings.voiceName = el.settingVoiceName.value;
-  state.settings.speechRate = Number(el.settingRate.value);
-  state.settings.speechPitch = Number(el.settingPitch.value);
-  setMood("happy");
-  speakText(`Hey! This is how my voice sounds right now. Pretty natural, right?`);
+  state.settings.ttsVoice = el.settingTtsVoice.value;
+  state.settings.voiceStyle = el.settingVoiceStyle.value.trim();
+  state.settings.useStudioTts = el.settingUseStudioTts.checked;
+  state.settings.speechEnabled = true;
+  applyBranding();
+  el.voiceTestStatus.textContent = "Generating studio voice preview...";
+  speakWithStudioTTS("Hey! Wait—tell me honestly, does my voice sound way smoother and more real now?", "playful");
 });
 
 el.saveSettingsBtn.addEventListener("click", () => {
@@ -538,9 +520,9 @@ el.saveSettingsBtn.addEventListener("click", () => {
     directness: Number(el.settingDirectness.value),
     warmth: Number(el.settingWarmth.value),
     humor: Number(el.settingHumor.value),
-    voiceName: el.settingVoiceName.value,
-    speechRate: Number(el.settingRate.value),
-    speechPitch: Number(el.settingPitch.value),
+    ttsVoice: el.settingTtsVoice.value,
+    voiceStyle: el.settingVoiceStyle.value.trim(),
+    useStudioTts: el.settingUseStudioTts.checked,
     systemPrompt: el.settingPrompt.value.trim(),
     contextNotes: el.settingContext.value.trim()
   };
@@ -553,11 +535,10 @@ el.saveSettingsBtn.addEventListener("click", () => {
 el.resetSettingsBtn.addEventListener("click", () => {
   state.settings = { ...DEFAULT_SETTINGS };
   saveJson(STORAGE_KEYS.settings, state.settings);
-  syncSettingsForm();
+  syncForms();
   applyBranding();
 });
 
-// Memory
 el.memoryForm.addEventListener("submit", (e) => {
   e.preventDefault();
   const text = el.memoryInput.value.trim();
@@ -575,7 +556,7 @@ el.clearMemoryBtn.addEventListener("click", () => {
 });
 
 el.clearChatBtn.addEventListener("click", () => {
-  stopSpeaking();
+  stopAudio();
   state.messages = [];
   saveJson(STORAGE_KEYS.messages, state.messages);
   renderMessages();
@@ -584,16 +565,14 @@ el.clearChatBtn.addEventListener("click", () => {
 el.exportBtn.addEventListener("click", () => {
   if (!state.messages.length) return;
   const lines = state.messages.map((m) => `${m.role === "user" ? "You" : state.settings.name}: ${m.content}`);
-  const blob = new Blob([lines.join("\n\n")], { type: "text/plain;charset=utf-8" });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `${(state.settings.name || "mina").toLowerCase()}-chat.txt`;
+  a.href = URL.createObjectURL(new Blob([lines.join("\n\n")], { type: "text/plain;charset=utf-8" }));
+  a.download = `${(state.settings.name || "biboo").toLowerCase()}-chat.txt`;
   a.click();
 });
 
-// Boot
 applyBranding();
-syncSettingsForm();
+syncForms();
 renderMessages();
 renderMemories();
 checkStatus();

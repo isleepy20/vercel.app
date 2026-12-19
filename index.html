@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Mina — 3D VTuber AI</title>
+  <title>Biboo — 3D VTuber AI</title>
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -14,19 +14,22 @@
     }
   </script>
 </head>
-<body data-theme="neon">
+<body data-theme="bijou">
   <div class="studio">
-    <!-- Full-bleed 3D VTuber Stage -->
-    <div class="stage-wrap" id="stageWrap">
+    <div class="stage-wrap">
       <canvas id="avatarCanvas" aria-label="Interactive 3D VTuber Avatar"></canvas>
 
-      <!-- Subtle floating top header -->
+      <div class="loader-overlay" id="loaderOverlay">
+        <div class="spinner"></div>
+        <p id="loaderText">Loading 3D model...</p>
+      </div>
+
       <header class="hud-top">
         <div class="identity-pill glass">
           <span class="status-dot" id="statusDot"></span>
           <div class="identity-text">
-            <h1 id="aiTitle">Mina</h1>
-            <p id="aiSubtitle">Live VTuber Companion</p>
+            <h1 id="aiTitle">Biboo</h1>
+            <p id="aiSubtitle">Natural Voice · 3D Studio</p>
           </div>
           <span class="mood-pill" id="moodPill">Calm</span>
         </div>
@@ -34,83 +37,69 @@
         <nav class="hud-actions">
           <button class="pill-btn glass" id="toggleSpeechBtn" type="button" title="Toggle voice output">
             <span id="speechIcon">🔊</span>
-            <span class="hide-sm">Voice On</span>
+            <span class="hide-sm" id="speechLabel">Voice On</span>
           </button>
           <button class="pill-btn glass" id="openAvatarBtn" type="button">
-            ✦ <span class="hide-sm">Avatar</span>
+            ✦ <span class="hide-sm">Stage</span>
           </button>
           <button class="pill-btn glass" id="openMemoryBtn" type="button">
             <span class="hide-sm">Memory</span> <span class="badge" id="memoryCount">0</span>
           </button>
           <button class="pill-btn glass accent-pill" id="openSettingsBtn" type="button">
-            Soul
+            Voice &amp; Soul
           </button>
-          <button class="pill-btn glass" id="toggleChatBtn" type="button" title="Show or hide chat panel">
+          <button class="pill-btn glass" id="toggleChatBtn" type="button" title="Toggle chat panel">
             💬
           </button>
         </nav>
       </header>
 
-      <!-- Camera controls rail -->
-      <div class="camera-rail glass" aria-label="Camera zoom and angle controls">
+      <div class="camera-rail glass" aria-label="Camera controls">
         <button type="button" id="zoomInBtn" title="Zoom in">＋</button>
         <button type="button" id="zoomOutBtn" title="Zoom out">－</button>
         <div class="rail-divider"></div>
         <button type="button" data-cam="closeup" title="Face close-up">😊</button>
         <button type="button" data-cam="bust" title="Half-body">👤</button>
-        <button type="button" data-cam="wide" title="Full studio view">⌂</button>
-        <div class="rail-divider"></div>
-        <button type="button" id="trackToggleBtn" class="active" title="Toggle eye & head tracking">👁</button>
+        <button type="button" data-cam="wide" title="Full body">⌂</button>
       </div>
 
-      <!-- Subtle live speech caption when speaking -->
       <div class="caption-bar glass hidden" id="captionBar">
         <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
         <span id="captionText"></span>
       </div>
 
-      <!-- Stage interaction hint -->
-      <div class="stage-hint" id="stageHint">
-        Drag to orbit · Scroll or pinch to zoom
-      </div>
+      <div class="stage-hint">Drag to spin · Scroll or pinch to zoom</div>
     </div>
 
-    <!-- Floating Glass Chat Panel -->
     <aside class="chat-panel glass" id="chatPanel" aria-label="Conversation">
       <div class="chat-head">
-        <div>
-          <span class="chat-label" id="modelTag">Checking API...</span>
-        </div>
+        <span class="chat-label" id="modelTag">Checking API...</span>
         <div class="chat-head-actions">
+          <button type="button" class="mini-btn" id="replayLastBtn" title="Replay last voice clip">Replay</button>
           <button type="button" class="mini-btn" id="exportBtn">Export</button>
           <button type="button" class="mini-btn danger" id="clearChatBtn">Clear</button>
         </div>
       </div>
 
       <div class="mode-banner hidden" id="modeBanner">
-        Demo Mode active — add <code>GEMINI_API_KEY</code> in Vercel for live AI replies.
+        Demo Mode — add <code>GEMINI_API_KEY</code> in Vercel for live chat &amp; natural AI voice.
       </div>
 
       <div class="chat-scroll" id="chatScroll">
         <div class="empty-state" id="emptyState">
-          <h2>Hey! I'm <span id="emptyName">Mina</span>.</h2>
-          <p>Zoom in, spin the camera, tweak my look or voice, and talk to me like a real person.</p>
+          <h2>Hey! I'm <span id="emptyName">Biboo</span>.</h2>
+          <p>Spin the camera, zoom in close, and talk naturally—powered by studio-quality Gemini voice.</p>
           <div class="starter-row">
-            <button type="button" class="starter-chip" data-prompt="Hey! Introduce yourself in your own natural voice.">Say hey</button>
-            <button type="button" class="starter-chip" data-prompt="Give me an honest take on whether AI companions feel real.">Honest take</button>
-            <button type="button" class="starter-chip" data-prompt="Help me brainstorm a cool vibe for this VTuber site.">Brainstorm vibe</button>
+            <button type="button" class="starter-chip" data-prompt="Hey! Say hi and tell me what you think of this cozy sleep suit.">Say hi</button>
+            <button type="button" class="starter-chip" data-prompt="Give me a candid, real opinion about something people overthink.">Real talk</button>
+            <button type="button" class="starter-chip" data-prompt="Help me pick a cool vibe and theme for this site.">Site vibe</button>
           </div>
         </div>
         <div class="messages" id="messages" aria-live="polite"></div>
       </div>
 
       <form class="composer" id="chatForm">
-        <textarea
-          id="chatInput"
-          rows="1"
-          placeholder="Say something to her..."
-          autocomplete="off"
-        ></textarea>
+        <textarea id="chatInput" rows="1" placeholder="Say something..." autocomplete="off"></textarea>
         <button type="submit" class="send-btn" id="sendBtn" aria-label="Send message">↑</button>
       </form>
     </aside>
@@ -118,81 +107,52 @@
 
   <div class="backdrop hidden" id="backdrop"></div>
 
-  <!-- Avatar Customization Drawer -->
-  <aside class="drawer glass hidden" id="avatarDrawer" aria-label="Avatar customization">
+  <!-- Stage & Model Drawer -->
+  <aside class="drawer glass hidden" id="avatarDrawer" aria-label="Stage and model settings">
     <div class="drawer-header">
-      <h2>3D Avatar Studio</h2>
+      <h2>3D Stage &amp; Model</h2>
       <button type="button" class="close-btn" data-close="avatarDrawer" aria-label="Close">×</button>
     </div>
     <div class="drawer-body">
       <div class="field">
         <span>Studio Backdrop</span>
         <div class="chip-grid" id="themeGrid">
-          <button type="button" class="style-chip" data-theme="neon">Midnight Neon</button>
+          <button type="button" class="style-chip" data-theme="bijou">Amethyst Dream</button>
           <button type="button" class="style-chip" data-theme="sakura">Soft Sakura</button>
           <button type="button" class="style-chip" data-theme="lofi">Warm Lo-Fi</button>
           <button type="button" class="style-chip" data-theme="obsidian">Obsidian</button>
         </div>
       </div>
 
-      <div class="field">
-        <span>Hair Color</span>
-        <div class="swatch-row" id="hairSwatches">
-          <button type="button" class="swatch" data-hair="#f4b8c8" style="background:#f4b8c8" title="Sakura Pink"></button>
-          <button type="button" class="swatch" data-hair="#a68cff" style="background:#a68cff" title="Lavender"></button>
-          <button type="button" class="swatch" data-hair="#70d6ff" style="background:#70d6ff" title="Ice Blue"></button>
-          <button type="button" class="swatch" data-hair="#f6d6ad" style="background:#f6d6ad" title="Honey Blonde"></button>
-          <button type="button" class="swatch" data-hair="#3b3345" style="background:#3b3345" title="Midnight Plum"></button>
-          <button type="button" class="swatch" data-hair="#e6e9f2" style="background:#e6e9f2" title="Silver White"></button>
-        </div>
+      <div class="sliders">
+        <label class="slider-field">
+          <div class="slider-top"><span>Brightness</span><strong id="lightVal">1.15</strong></div>
+          <input type="range" id="settingLight" min="0.7" max="1.8" step="0.05" value="1.15" />
+        </label>
+        <label class="toggle-row">
+          <span>Auto-breathe &amp; voice bounce</span>
+          <input type="checkbox" id="settingMotion" checked />
+        </label>
       </div>
 
-      <div class="field">
-        <span>Eye Color</span>
-        <div class="swatch-row" id="eyeSwatches">
-          <button type="button" class="swatch" data-eye="#7c6cff" style="background:#7c6cff" title="Violet"></button>
-          <button type="button" class="swatch" data-eye="#38bdf8" style="background:#38bdf8" title="Sky"></button>
-          <button type="button" class="swatch" data-eye="#f472b6" style="background:#f472b6" title="Rose"></button>
-          <button type="button" class="swatch" data-eye="#34d399" style="background:#34d399" title="Emerald"></button>
-          <button type="button" class="swatch" data-eye="#fbbf24" style="background:#fbbf24" title="Amber"></button>
-        </div>
-      </div>
-
-      <div class="field">
-        <span>Outfit Accent</span>
-        <div class="swatch-row" id="outfitSwatches">
-          <button type="button" class="swatch" data-outfit="#ff6b9d" style="background:#ff6b9d" title="Berry"></button>
-          <button type="button" class="swatch" data-outfit="#6366f1" style="background:#6366f1" title="Indigo"></button>
-          <button type="button" class="swatch" data-outfit="#22d3ee" style="background:#22d3ee" title="Cyan"></button>
-          <button type="button" class="swatch" data-outfit="#fb923c" style="background:#fb923c" title="Coral"></button>
-          <button type="button" class="swatch" data-outfit="#a3e635" style="background:#a3e635" title="Lime"></button>
-        </div>
-      </div>
-
-      <div class="field">
-        <span>Test Expressions</span>
-        <div class="chip-grid" id="moodTestGrid">
-          <button type="button" class="style-chip" data-mood="calm">Calm</button>
-          <button type="button" class="style-chip" data-mood="happy">Happy</button>
-          <button type="button" class="style-chip" data-mood="playful">Playful</button>
-          <button type="button" class="style-chip" data-mood="curious">Curious</button>
-          <button type="button" class="style-chip" data-mood="thinking">Thinking</button>
-          <button type="button" class="style-chip" data-mood="surprised">Surprised</button>
-          <button type="button" class="style-chip" data-mood="shy">Shy</button>
-        </div>
+      <div class="field info-box">
+        <span>Current Model</span>
+        <p class="helper-copy" id="modelStatusCopy">
+          Loaded: <code>KosekiBijou_SleepSuit_sk3fb.glb</code> (embedded textures). Because this Sketchfab export is a static mesh with no facial blendshapes, talking animates gentle head/body motion and the glowing audio halo instead of moving the jaw mesh.
+        </p>
       </div>
 
       <div class="field vrm-box">
-        <span>Custom .VRM VTuber Model (Optional)</span>
+        <span>Swap Model (.GLB or Rigged .VRM)</span>
         <p class="helper-copy">
-          Want to swap in a custom VRoid Studio / Booth model? Upload any <code>.vrm</code> file here—lip-sync, blinking, and zoom work automatically.
+          Upload a rigged <code>.vrm</code> file anytime if you want full real-time 3D mouth lip-sync and blinking blendshapes.
         </p>
         <label class="file-btn">
-          Upload .VRM file
-          <input type="file" id="vrmUploadInput" accept=".vrm" hidden />
+          Upload .VRM / .GLB
+          <input type="file" id="modelUploadInput" accept=".vrm,.glb" hidden />
         </label>
-        <button type="button" class="btn-secondary hidden" id="resetAvatarModelBtn">Back to built-in Mina</button>
-        <span class="helper-copy" id="vrmStatus"></span>
+        <button type="button" class="btn-secondary hidden" id="resetModelBtn">Back to Koseki Bijou</button>
+        <span class="helper-copy" id="uploadStatus"></span>
       </div>
     </div>
     <div class="drawer-footer">
@@ -201,15 +161,43 @@
   </aside>
 
   <!-- Voice & Soul Drawer -->
-  <aside class="drawer glass hidden" id="settingsDrawer" aria-label="Voice and personality settings">
+  <aside class="drawer glass hidden" id="settingsDrawer" aria-label="Voice and soul settings">
     <div class="drawer-header">
       <h2>Voice &amp; Soul</h2>
       <button type="button" class="close-btn" data-close="settingsDrawer" aria-label="Close">×</button>
     </div>
     <div class="drawer-body">
+      <div class="sliders">
+        <div class="section-mini-title">Natural AI Voice (Gemini 3.8 Flash TTS)</div>
+        <label class="field">
+          <span>Voice Character</span>
+          <select id="settingTtsVoice">
+            <option value="Kore">Kore — Warm, clear &amp; natural</option>
+            <option value="Aoede">Aoede — Breezy &amp; expressive</option>
+            <option value="Autonoe">Autonoe — Bright &amp; upbeat</option>
+            <option value="Despina">Despina — Smooth &amp; relaxed</option>
+            <option value="Sulafat">Sulafat — Soft &amp; warm</option>
+            <option value="Vindemiatrix">Vindemiatrix — Gentle &amp; calm</option>
+            <option value="Callirrhoe">Callirrhoe — Easy-going &amp; casual</option>
+            <option value="Zephyr">Zephyr — Energetic &amp; bright</option>
+            <option value="Achernar">Achernar — Airy &amp; soft</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Speaking Delivery Style (Optional)</span>
+          <input type="text" id="settingVoiceStyle" placeholder="e.g. Warm, playful, relaxed friend on mic" />
+        </label>
+        <label class="toggle-row">
+          <span>Use Gemini studio voice (no scratchy browser TTS)</span>
+          <input type="checkbox" id="settingUseStudioTts" checked />
+        </label>
+        <button type="button" class="btn-secondary" id="testVoiceBtn">Preview real AI voice</button>
+        <span class="helper-copy" id="voiceTestStatus"></span>
+      </div>
+
       <label class="field">
         <span>AI Name</span>
-        <input type="text" id="settingName" maxlength="32" placeholder="Mina" />
+        <input type="text" id="settingName" maxlength="32" placeholder="Biboo" />
       </label>
 
       <label class="field">
@@ -237,36 +225,19 @@
         </label>
       </div>
 
-      <div class="sliders">
-        <div class="section-mini-title">Spoken Voice (Lip-Sync)</div>
-        <label class="field">
-          <span>Browser Voice</span>
-          <select id="settingVoiceName"></select>
-        </label>
-        <label class="slider-field">
-          <div class="slider-top"><span>Speed</span><strong id="rateVal">1.00</strong></div>
-          <input type="range" id="settingRate" min="0.75" max="1.3" step="0.05" value="1" />
-        </label>
-        <label class="slider-field">
-          <div class="slider-top"><span>Pitch</span><strong id="pitchVal">1.12</strong></div>
-          <input type="range" id="settingPitch" min="0.8" max="1.4" step="0.02" value="1.12" />
-        </label>
-        <button type="button" class="btn-secondary" id="testVoiceBtn">Test voice &amp; lip-sync</button>
-      </div>
-
       <label class="field">
-        <span>Core Voice Rules</span>
-        <textarea id="settingPrompt" rows="3" placeholder="How should she talk and set boundaries?"></textarea>
+        <span>Extra Voice Rules</span>
+        <textarea id="settingPrompt" rows="3" placeholder="How should she speak?"></textarea>
       </label>
 
       <label class="field">
-        <span>Personal Context / Lore / Writing Style</span>
-        <textarea id="settingContext" rows="4" placeholder="Drop in your backstory, interests, or writing samples so she sounds authentic to your world."></textarea>
+        <span>Personal Context / Lore / Writing Samples</span>
+        <textarea id="settingContext" rows="4" placeholder="Paste your backstory, humor, or notes so she feels authentic."></textarea>
       </label>
     </div>
     <div class="drawer-footer">
       <button type="button" class="btn-secondary" id="resetSettingsBtn">Reset</button>
-      <button type="button" class="btn-primary" id="saveSettingsBtn">Save voice</button>
+      <button type="button" class="btn-primary" id="saveSettingsBtn">Save</button>
     </div>
   </aside>
 
@@ -277,9 +248,7 @@
       <button type="button" class="close-btn" data-close="memoryDrawer" aria-label="Close">×</button>
     </div>
     <div class="drawer-body">
-      <p class="helper-copy">
-        Saved locally in this browser. Every note here is shared with her before she replies.
-      </p>
+      <p class="helper-copy">Saved locally in this browser and included before every reply.</p>
       <form class="memory-add" id="memoryForm">
         <input type="text" id="memoryInput" maxlength="240" placeholder="Add a detail, preference, or inside joke..." />
         <button type="submit" class="btn-primary">Add</button>
