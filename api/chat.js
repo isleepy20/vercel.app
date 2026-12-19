@@ -22,7 +22,7 @@ function buildSystemInstruction(settings = {}, memories = []) {
     `Voice tuning (1 = subtle, 5 = strong): Directness ${directness}/5, Warmth ${warmth}/5, Playful humor ${humor}/5.`,
     "Write strictly for natural spoken conversation: use contractions, relaxed phrasing, short flowing sentences, and zero robotic filler (never say 'As an AI', 'Great question!', 'Certainly!', or use markdown bullet lists unless asked).",
     "Avoid fake flattery. If you disagree or don't know something, say it plainly and warmly.",
-    "Start every reply with exactly one mood tag in square brackets from: [happy], [playful], [curious], [calm], [thinking], [surprised], [shy]. The app strips it automatically to match your voice tone and aura—do not explain it."
+    "Start every reply with a mood tag and a gesture tag in square brackets, like [happy][bounce] or [curious][tilt]. Moods: happy, playful, curious, calm, thinking, surprised, shy. Gestures: relax, wave, nod, shake, tilt, bounce, excited, think, shrug, shy. The app strips them automatically to animate your voice and body—do not explain them."
   ];
 
   if (corePrompt) lines.push("", "Extra voice rules:", corePrompt);
@@ -41,9 +41,24 @@ function buildSystemInstruction(settings = {}, memories = []) {
 }
 
 function parseMoodAndText(raw) {
-  const match = raw.match(/^\s*\[(happy|playful|curious|calm|thinking|surprised|shy)\]\s*/i);
-  if (!match) return { mood: "calm", text: raw.trim() };
-  return { mood: match[1].toLowerCase(), text: raw.slice(match[0].length).trim() };
+  let rest = raw.trim();
+  let mood = "calm";
+  let gesture = null;
+  for (let i = 0; i < 2; i++) {
+    const m = rest.match(/^\s*\[([a-z]+)\]\s*/i);
+    if (!m) break;
+    const tag = m[1].toLowerCase();
+    if (["happy","playful","curious","calm","thinking","surprised","shy"].includes(tag)) {
+      mood = tag;
+      rest = rest.slice(m[0].length);
+    } else if (["relax","wave","nod","shake","tilt","bounce","excited","think","shrug","shy"].includes(tag)) {
+      gesture = tag;
+      rest = rest.slice(m[0].length);
+    } else {
+      break;
+    }
+  }
+  return { mood, gesture, text: rest.trim() };
 }
 
 export default async function handler(req, res) {
@@ -123,8 +138,8 @@ export default async function handler(req, res) {
       return res.status(502).json({ error: "Empty response from Gemini." });
     }
 
-    const { mood, text } = parseMoodAndText(rawText);
-    return res.status(200).json({ reply: text, mood, model: DEFAULT_MODEL });
+    const { mood, gesture, text } = parseMoodAndText(rawText);
+    return res.status(200).json({ reply: text, mood, gesture, model: DEFAULT_MODEL });
   } catch (err) {
     return res.status(500).json({ error: err?.message || "Unexpected server error." });
   }
