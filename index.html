@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Biboo — 3D VTuber AI</title>
+  <title>Biboo v11 — 3D VTuber AI</title>
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -29,13 +29,17 @@
         <div class="identity-pill glass">
           <span class="status-dot" id="statusDot"></span>
           <div class="identity-text">
-            <h1 id="aiTitle">Biboo</h1>
+            <h1 id="aiTitle">Biboo</h1><span class="ver-tag">v11</span>
             <p id="aiSubtitle">Natural Voice · 3D Studio</p>
           </div>
           <span class="mood-pill" id="moodPill">Calm</span>
         </div>
 
         <nav class="hud-actions">
+          <button class="pill-btn glass" id="toggleWakeBtn" type="button" title="Enable wake word microphone">
+            <span id="wakeIcon">🎙️</span>
+            <span class="hide-sm" id="wakeLabel">Wake: Hello</span>
+          </button>
           <button class="pill-btn glass" id="toggleSpeechBtn" type="button" title="Toggle voice output">
             <span id="speechIcon">🔊</span>
             <span class="hide-sm" id="speechLabel">Voice On</span>
@@ -115,6 +119,30 @@
       <button type="button" class="close-btn" data-close="avatarDrawer" aria-label="Close">×</button>
     </div>
     <div class="drawer-body">
+      <div class="sliders">
+        <div class="section-mini-title">Dressing Room (Accessories &amp; Outfit)</div>
+        <div class="chip-grid" id="dressingToggles">
+          <button type="button" class="style-chip active" data-part="wings">Wings</button>
+          <button type="button" class="style-chip active" data-part="headphones">Headphones</button>
+          <button type="button" class="style-chip active" data-part="mask">Sleep Mask</button>
+          <button type="button" class="style-chip active" data-part="shoes">Slippers</button>
+          <button type="button" class="style-chip active" data-part="socks">Socks</button>
+          <button type="button" class="style-chip active" data-part="gems">Gems</button>
+          <button type="button" class="style-chip active" data-part="jewelry">Jewelry</button>
+        </div>
+        <span class="helper-copy">Outfit Style (Shirt Color)</span>
+        <div class="swatch-row" id="outfitTintSwatches">
+          <button type="button" class="swatch active" data-tint="#ffffff" style="background:#ffffff" title="Original White"></button>
+          <button type="button" class="swatch" data-tint="#e9d5ff" style="background:#e9d5ff" title="Pastel Lavender"></button>
+          <button type="button" class="swatch" data-tint="#fbcfe8" style="background:#fbcfe8" title="Soft Sakura"></button>
+          <button type="button" class="swatch" data-tint="#bae6fd" style="background:#bae6fd" title="Sky Blue"></button>
+          <button type="button" class="swatch" data-tint="#bbf7d0" style="background:#bbf7d0" title="Mint"></button>
+          <button type="button" class="swatch" data-tint="#c4b5fd" style="background:#c4b5fd" title="Iris"></button>
+          <button type="button" class="swatch" data-tint="#fed7aa" style="background:#fed7aa" title="Warm Peach"></button>
+          <button type="button" class="swatch" data-tint="#475569" style="background:#475569" title="Slate Night"></button>
+        </div>
+      </div>
+
       <div class="field vrm-box">
         <span>Custom Background Wallpaper</span>
         <div class="color-pair">
@@ -267,6 +295,10 @@
         <label class="toggle-row">
           <span>Use Gemini studio voice (no scratchy browser TTS)</span>
           <input type="checkbox" id="settingUseStudioTts" checked />
+        </label>
+        <label class="field">
+          <span>Wake Word (tap 🎙️ to enable mic)</span>
+          <input type="text" id="settingWakeWord" maxlength="24" placeholder="hello" value="hello" />
         </label>
         <button type="button" class="btn-secondary" id="testVoiceBtn">Preview real AI voice</button>
         <span class="helper-copy" id="voiceTestStatus"></span>

@@ -499,3 +499,42 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; background
   background: transparent;
   cursor: pointer;
 }
+
+.swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+}
+
+.swatch.active {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+#toggleWakeBtn.listening {
+  border-color: var(--ok);
+  color: var(--ok);
+  box-shadow: 0 0 12px rgba(91, 228, 155, 0.35);
+}
+
+.ver-tag {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--accent);
+  background: rgba(255,255,255,0.1);
+  border-radius: 6px;
+  padding: 1px 5px;
+  vertical-align: middle;
+}
+.identity-text { display: flex; flex-wrap: wrap; align-items: center; }
+.identity-text p { width: 100%; }

@@ -34,6 +34,8 @@ export class VTuberStage {
     this.clock = new THREE.Clock();
 
     this.modelGroup = null;
+    this.partGroups = {};
+    this.clothMats = [];
     this.vrm = null;
     this.vrmLib = null;
     this.vrmAnimLib = null;
@@ -206,6 +208,8 @@ export class VTuberStage {
       this.scene.remove(this.modelGroup);
     }
     this.modelGroup = new THREE.Group();
+    this.partGroups = { wings: [], headphones: [], mask: [], shoes: [], socks: [], gems: [], jewelry: [] };
+    this.clothMats = [];
     const physicsParts = [];
 
     obj.traverse((child) => {
@@ -225,10 +229,25 @@ export class VTuberStage {
           if (isHair) child.renderOrder = 2;
         }
 
+        // Index accessory & outfit meshes for the Dressing Room toggles
+        if (/^Wings$/i.test(name)) this.partGroups.wings.push(child);
+        else if (/^Headphone$/i.test(name)) this.partGroups.headphones.push(child);
+        else if (/^BitMat$/i.test(name)) this.partGroups.mask.push(child);
+        else if (/^Dep_bong$/i.test(name)) this.partGroups.shoes.push(child);
+        else if (/^Tat$/i.test(name)) this.partGroups.socks.push(child);
+        else if (/gem/i.test(name)) this.partGroups.gems.push(child);
+        else if (/vong/i.test(name)) this.partGroups.jewelry.push(child);
+
         if (Array.isArray(child.material)) {
           child.material = child.material.map((m) => this._fixMaterial(m, isHair));
         } else {
           child.material = this._fixMaterial(child.material, isHair);
+        }
+
+        // Track shirt material for live outfit color switching
+        if (/^Ao$/i.test(name)) {
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          mats.forEach((m) => { if (m && m.color && m.visible) this.clothMats.push(m); });
         }
       }
     });
@@ -333,6 +352,18 @@ export class VTuberStage {
     this.haloMat.color.setHex(t.rim);
     this.floorMat.color.setHex(t.fill);
     if (this.particleMat) this.particleMat.color.setHex(t.particle);
+  }
+
+
+  setPartVisible(groupKey, isVisible) {
+    const arr = this.partGroups[groupKey] || [];
+    arr.forEach((mesh) => { mesh.visible = Boolean(isVisible); });
+  }
+
+  setOutfitTint(hexColor) {
+    const b = THREE.MathUtils.clamp(this.brightness, 0.55, 1.35);
+    const col = new THREE.Color(hexColor || "#ffffff").multiplyScalar(b);
+    this.clothMats.forEach((m) => { m.color.copy(col); });
   }
 
   setBrightness(val) {

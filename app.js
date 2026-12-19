@@ -18,6 +18,7 @@ const DEFAULT_SETTINGS = {
   useStudioTts: true,
   ttsVoice: "Kore",
   voiceStyle: "",
+  wakeWord: "hello",
   systemPrompt:
     "Sound warm, natural, playful, and genuinely human—like a real VTuber talking live on mic. Skip corporate filler and keep replies concise unless asked to go deep.",
   contextNotes: ""
@@ -289,6 +290,8 @@ function syncForms() {
   el.hairSideVal.textContent = Number(el.settingHairSide.value).toFixed(2);
   el.settingTtsVoice.value = state.settings.ttsVoice || "Kore";
   el.settingVoiceStyle.value = state.settings.voiceStyle || "";
+  const wwInp = document.getElementById("settingWakeWord");
+  if (wwInp) wwInp.value = state.settings.wakeWord || "hello";
   el.settingUseStudioTts.checked = state.settings.useStudioTts !== false;
   el.settingName.value = state.settings.name;
   el.settingPreset.value = state.settings.preset;
@@ -550,6 +553,7 @@ el.saveSettingsBtn.addEventListener("click", () => {
     humor: Number(el.settingHumor.value),
     ttsVoice: el.settingTtsVoice.value,
     voiceStyle: el.settingVoiceStyle.value.trim(),
+    wakeWord: (document.getElementById("settingWakeWord")?.value.trim().toLowerCase()) || "hello",
     useStudioTts: el.settingUseStudioTts.checked,
     systemPrompt: el.settingPrompt.value.trim(),
     contextNotes: el.settingContext.value.trim()
@@ -812,3 +816,120 @@ resetBgBtn?.addEventListener("click", () => {
 });
 
 applyBackgroundSettings();
+
+
+// Dressing Room: toggle accessories & outfit color tint
+document.querySelectorAll("#dressingToggles [data-part]").forEach((btn) => {
+  const part = btn.dataset.part;
+  const savedMap = state.appearance.parts || {};
+  if (savedMap[part] === false) {
+    btn.classList.remove("active");
+    setTimeout(() => stage.setPartVisible(part, false), 600);
+  }
+  btn.addEventListener("click", () => {
+    const nowOn = !btn.classList.contains("active");
+    btn.classList.toggle("active", nowOn);
+    stage.setPartVisible(part, nowOn);
+    state.appearance.parts = { ...(state.appearance.parts || {}), [part]: nowOn };
+    saveJson(STORAGE_KEYS.appearance, state.appearance);
+  });
+});
+
+document.querySelectorAll("#outfitTintSwatches [data-tint]").forEach((btn) => {
+  const savedTint = state.appearance.outfitTint || "#ffffff";
+  btn.classList.toggle("active", btn.dataset.tint === savedTint);
+  if (btn.dataset.tint === savedTint) {
+    setTimeout(() => stage.setOutfitTint(savedTint), 600);
+  }
+  btn.addEventListener("click", () => {
+    const tint = btn.dataset.tint;
+    document.querySelectorAll("#outfitTintSwatches [data-tint]").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    stage.setOutfitTint(tint);
+    state.appearance.outfitTint = tint;
+    saveJson(STORAGE_KEYS.appearance, state.appearance);
+  });
+});
+
+// Hands-free Wake Word Listener ("hello") using Web SpeechRecognition
+const toggleWakeBtn = document.getElementById("toggleWakeBtn");
+const wakeLabel = document.getElementById("wakeLabel");
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+let wakeEnabled = false;
+let lastWakeAt = 0;
+
+function updateWakeUI() {
+  if (!toggleWakeBtn) return;
+  toggleWakeBtn.classList.toggle("listening", wakeEnabled);
+  if (wakeLabel) wakeLabel.textContent = wakeEnabled ? "Listening…" : `Wake: ${state.settings.wakeWord || "Hello"}`;
+}
+
+async function startWakeWord() {
+  if (!SpeechRec) {
+    alert("Your browser doesn't support SpeechRecognition. Try Chrome on desktop or Android.");
+    return;
+  }
+  try {
+    // Explicitly prompt for mic permission cleanly on click
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop());
+  } catch {
+    alert("Microphone permission is required for the wake word.");
+    return;
+  }
+
+  recognition = new SpeechRec();
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.lang = "en-US";
+
+  recognition.onresult = (event) => {
+    if (state.busy || (activeAudio && !activeAudio.paused)) return;
+    const result = event.results[event.results.length - 1];
+    if (!result) return;
+    const transcript = result[0].transcript.trim().toLowerCase();
+    const wake = (state.settings.wakeWord || "hello").toLowerCase().trim();
+    const idx = transcript.indexOf(wake);
+    if (idx === -1) return;
+
+    const now = Date.now();
+    if (now - lastWakeAt < 3500) return;
+
+    const after = transcript.slice(idx + wake.length).replace(/^[,.\s]+/, "").trim();
+    // Respond quickly (< ~1s): fire immediately on final result or short wake phrase
+    if (result.isFinal || after.length === 0) {
+      lastWakeAt = now;
+      stage.playGesture("wave", 2.8);
+      setMood("happy");
+      sendMessage(after || "Hello!");
+    }
+  };
+
+  recognition.onend = () => {
+    if (wakeEnabled) {
+      setTimeout(() => {
+        try { recognition?.start(); } catch {}
+      }, 300);
+    }
+  };
+
+  recognition.onerror = () => {
+    // Quietly retry if transient
+  };
+
+  wakeEnabled = true;
+  updateWakeUI();
+  try { recognition.start(); } catch {}
+}
+
+function stopWakeWord() {
+  wakeEnabled = false;
+  updateWakeUI();
+  try { recognition?.stop(); } catch {}
+}
+
+toggleWakeBtn?.addEventListener("click", () => {
+  if (wakeEnabled) stopWakeWord();
+  else startWakeWord();
+});
