@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v22",
+  settings: "biboo_ai_settings_v23",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v22",
-  savedOutfits: "biboo_saved_outfits_v22"
+  appearance: "biboo_ai_appearance_v23",
+  savedOutfits: "biboo_saved_outfits_v23"
 };
 
 const DEFAULT_SETTINGS = {
@@ -112,6 +112,7 @@ function stopAudio() {
   stage.setSpeakingEnergy(0);
   stage.playGesture("relax", 0.5);
   $("captionBar").classList.add("hidden");
+  if (!state.busy) resumeMicAfterSpeech();
 }
 
 function showCaption(text) {
@@ -167,23 +168,51 @@ async function ensureKokoro() {
   if (kokoroInstance) return kokoroInstance;
   if (kokoroLoading) return kokoroLoading;
   kokoroLoading = (async () => {
-    $("voiceTestStatus").textContent = "Loading Kokoro Neural voice (one-time download)…";
-    showCaption("Loading free Kokoro voice (one-time)…");
-    const { KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js");
-    const device = navigator.gpu ? "webgpu" : "wasm";
-    const dtype = device === "webgpu" ? "fp32" : "q8";
-    kokoroInstance = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype, device });
+    const btn = $("downloadKokoroBtn");
+    if (btn) { btn.disabled = true; btn.textContent = "Downloading Kokoro…"; }
+    $("voiceTestStatus").textContent = "Starting Kokoro-82M download (~90 MB, one-time)…";
+    showCaption("Downloading Kokoro voice (~90 MB)…");
+
+    // Load kokoro-js cleanly via jsDelivr ESM bundle (with fallback to esm.sh)
+    let mod;
+    try {
+      mod = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm");
+    } catch {
+      mod = await import("https://esm.sh/kokoro-js@1.2.1?bundle");
+    }
+    const { KokoroTTS } = mod;
+    if (!KokoroTTS) throw new Error("KokoroTTS export not found.");
+
+    kokoroInstance = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
+      dtype: "q8",
+      device: "wasm",
+      progress_callback: (p) => {
+        if (p && p.status === "progress" && p.total > 0) {
+          const pct = Math.min(99, Math.round((p.loaded / p.total) * 100));
+          const label = `Downloading Kokoro: ${pct}%`;
+          $("voiceTestStatus").textContent = label;
+          showCaption(label);
+          if (btn) btn.textContent = label;
+        }
+      }
+    });
+    if (btn) { btn.disabled = false; btn.textContent = "Kokoro Ready ✓"; }
+    $("voiceTestStatus").textContent = "Kokoro-82M ready! Zero quota limits.";
+    $("captionBar").classList.add("hidden");
     return kokoroInstance;
   })();
   try {
     return await kokoroLoading;
   } catch (err) {
     kokoroLoading = null;
+    const btn = $("downloadKokoroBtn");
+    if (btn) { btn.disabled = false; btn.textContent = "Retry Kokoro Download"; }
     throw err;
   }
 }
 
 async function speakKokoro(text, mood = "calm") {
+  pauseMicForSpeech();
   try {
     const tts = await ensureKokoro();
     const cleaned = String(text || "").replace(/[*_`#>~]/g, "").replace(/\s+/g, " ").trim();
@@ -215,8 +244,12 @@ async function speakKokoro(text, mood = "calm") {
     $("voiceTestStatus").textContent = `Speaking Kokoro (${voice}) · Free`;
     await ttsAudio.play();
   } catch (err) {
-    $("voiceTestStatus").textContent = `Kokoro failed (${err?.message || "network/device"}) — using device voice.`;
-    speakOnDevice(text, mood, "Kokoro fallback");
+    // Do NOT silently swap to robotic phone voice — show the exact reason!
+    const msg = `Kokoro error: ${err?.message || "Could not load model"}`;
+    $("voiceTestStatus").textContent = msg;
+    showCaption(msg);
+    state.isSpeaking = false;
+    resumeMicAfterSpeech();
   }
 }
 
@@ -352,11 +385,32 @@ function setMicStatus(dotClass, msg, badgeOn = false) {
   $("micAllowedBadge").classList.toggle("hidden", !badgeOn);
 }
 
+
+let micPausedBySpeech = false;
+function pauseMicForSpeech() {
+  if (!micAllowed || !recognition) return;
+  micPausedBySpeech = true;
+  clearTimeout(restartTimer);
+  clearTimeout(interimSendTimer);
+  pendingTranscript = "";
+  try { recognition.abort(); } catch {}
+}
+
+function resumeMicAfterSpeech() {
+  if (!micAllowed || !recognition) return;
+  micPausedBySpeech = false;
+  clearTimeout(restartTimer);
+  restartTimer = setTimeout(() => {
+    if (!micAllowed || state.isSpeaking || state.busy) return;
+    try { recognition.start(); } catch {}
+  }, 400);
+}
+
 function scheduleRestart() {
   clearTimeout(restartTimer);
   if (!micAllowed) return;
   restartTimer = setTimeout(() => {
-    if (!micAllowed) return;
+    if (!micAllowed || micPausedBySpeech || state.isSpeaking || state.busy) return;
     try { recognition?.start(); } catch {}
   }, 250);
 }
@@ -409,14 +463,8 @@ async function enableRealTimeMic() {
     const lower = text.toLowerCase();
     const wordCount = text.split(/\s+/).filter(Boolean).length;
 
-    // Smart barge-in if user clearly speaks over Kasey
-    if (state.isSpeaking) {
-      if (/\b(stop|wait|hold on|quiet|kasey|hi|hey)\b/.test(lower) || wordCount >= 3) {
-        stopAudio();
-      } else {
-        return;
-      }
-    }
+    // Mic is half-duplex paused while Kasey speaks/thinks to prevent self-echo
+    if (state.isSpeaking || state.busy || micPausedBySpeech) return;
 
     if (state.busy) return;
 
@@ -703,6 +751,7 @@ async function sendMessage(raw) {
   const text = raw.trim();
   if (!text || state.busy) return;
   state.busy = true;
+  pauseMicForSpeech();
   $("sendBtn").disabled = true;
   $("chatInput").value = "";
   showCaption("Thinking…");
@@ -751,6 +800,7 @@ async function sendMessage(raw) {
     renderMessages();
     state.busy = false;
     $("sendBtn").disabled = false;
+    if (!state.isSpeaking) resumeMicAfterSpeech();
   }
 }
 
@@ -923,6 +973,18 @@ $("settingTtsVoice").value = state.settings.ttsVoice;
 $("settingContext").value = state.settings.contextNotes || "";
 $("aiTitle").textContent = state.settings.name;
 $("toggleSpeechBtn").textContent = state.settings.speechEnabled ? "🔊" : "🔇";
+
+
+$("downloadKokoroBtn").onclick = async () => {
+  state.settings.voiceMode = "kokoro";
+  $("settingVoiceMode").value = "kokoro";
+  save(KEYS.settings, state.settings);
+  try {
+    await ensureKokoro();
+  } catch (err) {
+    $("voiceTestStatus").textContent = `Download error: ${err?.message || "Check connection"}`;
+  }
+};
 
 $("testVoiceBtn").onclick = () => {
   state.settings.voiceMode = $("settingVoiceMode").value;
