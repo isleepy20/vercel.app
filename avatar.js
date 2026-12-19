@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { AnimationController } from "./animations.js";
+import { HairAndBodyPhysics } from "./physics.js";
 
 const DEFAULT_MODEL_URL = "./models/KosekiBijou_SleepSuit_sk3fb.glb";
 
@@ -12,22 +13,12 @@ const THEME_LIGHTING = {
   obsidian: { key: 0xf4f4f5, fill: 0x818cf8, rim: 0xd4d4d8, particle: 0xa1a1aa }
 };
 
-const MOOD_MOTION = {
-  calm:      { sway: 0.032, bob: 0.011, tilt: 0.010, speed: 1.0, talkBoost: 1.0 },
-  happy:     { sway: 0.068, bob: 0.024, tilt: 0.024, speed: 1.45, talkBoost: 1.35 },
-  playful:   { sway: 0.095, bob: 0.020, tilt: 0.034, speed: 1.65, talkBoost: 1.45 },
-  curious:   { sway: 0.045, bob: 0.014, tilt: 0.048, speed: 1.15, talkBoost: 1.15 },
-  thinking:  { sway: 0.025, bob: 0.008, tilt: 0.042, speed: 0.78, talkBoost: 0.9 },
-  surprised: { sway: 0.055, bob: 0.036, tilt: 0.028, speed: 1.85, talkBoost: 1.5 },
-  shy:       { sway: 0.028, bob: 0.010, tilt: 0.030, speed: 0.85, talkBoost: 0.85 }
-};
-
 export class VTuberStage {
   constructor(canvas, opts = {}) {
     this.canvas = canvas;
     this.onLoadStatus = opts.onLoadStatus || (() => {});
     this.theme = opts.theme || "bijou";
-    this.brightness = Number(opts.brightness ?? 1.15);
+    this.brightness = Number(opts.brightness ?? 1.0);
     this.motionEnabled = opts.motionEnabled !== false;
     this.hairOffset = {
       lift: Number(opts.hairLift ?? 0.08),
@@ -38,18 +29,25 @@ export class VTuberStage {
     this.speakingEnergy = 0;
     this.smoothEnergy = 0;
     this.mood = "calm";
-    this.animator = new AnimationController();
     this.blinkTimer = 2.8;
     this.blinkAmount = 0;
     this.clock = new THREE.Clock();
 
     this.modelGroup = null;
-    this.hairMeshes = [];
     this.vrm = null;
     this.vrmLib = null;
     this.vrmAnimLib = null;
     this.mixer = null;
     this.activeCustomAction = null;
+
+    this.animator = new AnimationController();
+    this.physics = new HairAndBodyPhysics({
+      enabled: opts.physicsEnabled !== false,
+      stiffness: Number(opts.physicsStiffness ?? 18),
+      damping: Number(opts.physicsDamping ?? 5.2),
+      wind: Number(opts.physicsWind ?? 0.25),
+      bounce: Number(opts.physicsBounce ?? 1.0)
+    });
 
     this._initScene();
     this._buildParticles();
@@ -76,30 +74,35 @@ export class VTuberStage {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = this.brightness;
+    // Keep exact original pastel Sketchfab colors without over-exposing unlit textures to white
+    this.renderer.toneMapping = THREE.NoToneMapping;
 
+    // Full unrestricted 360-degree camera orbit (up, down, all around, zoom, and pan)
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.target.set(0, 1.18, 0);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
-    this.controls.minDistance = 0.52;
-    this.controls.maxDistance = 5.5;
-    this.controls.maxPolarAngle = Math.PI * 0.56;
+    this.controls.enablePan = true;
+    this.controls.minDistance = 0.35;
+    this.controls.maxDistance = 6.5;
+    this.controls.minPolarAngle = 0;
+    this.controls.maxPolarAngle = Math.PI;
+    this.controls.minAzimuthAngle = -Infinity;
+    this.controls.maxAzimuthAngle = Infinity;
     this.controls.update();
 
-    this.ambient = new THREE.HemisphereLight(0xffffff, 0x2a2040, 1.35);
+    this.ambient = new THREE.HemisphereLight(0xffffff, 0x3b3154, 1.15);
     this.scene.add(this.ambient);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff0fa, 1.45);
+    this.keyLight = new THREE.DirectionalLight(0xfff0fa, 1.2);
     this.keyLight.position.set(1.8, 3.0, 2.8);
     this.scene.add(this.keyLight);
 
-    this.fillLight = new THREE.DirectionalLight(0xb79cff, 0.9);
+    this.fillLight = new THREE.DirectionalLight(0xb79cff, 0.85);
     this.fillLight.position.set(-2.4, 1.5, 1.6);
     this.scene.add(this.fillLight);
 
-    this.rimLight = new THREE.DirectionalLight(0xffa6d6, 1.15);
+    this.rimLight = new THREE.DirectionalLight(0xffa6d6, 0.9);
     this.rimLight.position.set(0, 2.2, -2.5);
     this.scene.add(this.rimLight);
 
@@ -107,7 +110,8 @@ export class VTuberStage {
     this.haloMat = new THREE.MeshBasicMaterial({
       color: 0xc9a7ff,
       transparent: true,
-      opacity: 0.36
+      opacity: 0.34,
+      toneMapped: false
     });
     this.halo = new THREE.Mesh(haloGeo, this.haloMat);
     this.halo.position.set(0, 1.15, -0.85);
@@ -118,7 +122,8 @@ export class VTuberStage {
       color: 0xc9a7ff,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.16
+      opacity: 0.16,
+      toneMapped: false
     });
     this.floorRing = new THREE.Mesh(floorRingGeo, this.floorMat);
     this.floorRing.rotation.x = -Math.PI / 2;
@@ -140,10 +145,60 @@ export class VTuberStage {
       color: 0xd8b4fe,
       size: 0.04,
       transparent: true,
-      opacity: 0.58
+      opacity: 0.55,
+      toneMapped: false
     });
     this.particles = new THREE.Points(geo, this.particleMat);
     this.scene.add(this.particles);
+  }
+
+  _fixMaterial(m, isHair) {
+    if (!m) return m;
+    const matName = m.name || "";
+
+    // Hide the black inverted-hull outline shell completely so hair/shirt/face
+    // NEVER turn black from any camera angle
+    if (/outline/i.test(matName)) {
+      return new THREE.MeshBasicMaterial({
+        name: matName,
+        visible: false,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false
+      });
+    }
+
+    // Use emissiveMap for Cloth & Acc (they stored their real white/pastel texture
+    // in emissiveTexture with baseColorFactor=[0,0,0,1]), and base map for Hair/Head/Body.
+    // MeshBasicMaterial keeps the exact true Sketchfab color identical from EVERY 360° angle!
+    const tex = (/^(cloth|acc)$/i.test(matName) && m.emissiveMap) ? m.emissiveMap : (m.map || m.emissiveMap);
+
+    if (tex) {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      const b = THREE.MathUtils.clamp(this.brightness, 0.7, 1.35);
+      return new THREE.MeshBasicMaterial({
+        name: matName,
+        map: tex,
+        color: new THREE.Color(b, b, b),
+        side: THREE.DoubleSide,
+        toneMapped: false,
+        transparent: Boolean(m.transparent),
+        alphaTest: m.alphaTest || 0,
+        polygonOffset: isHair,
+        polygonOffsetFactor: isHair ? -1.5 : 0,
+        polygonOffsetUnits: isHair ? -2.0 : 0
+      });
+    }
+
+    if (m.map) {
+      m.map.colorSpace = THREE.SRGBColorSpace;
+      m.map.needsUpdate = true;
+    }
+    m.side = THREE.DoubleSide;
+    m.toneMapped = false;
+    m.needsUpdate = true;
+    return m;
   }
 
   _normalizeAndMount(obj) {
@@ -151,42 +206,30 @@ export class VTuberStage {
       this.scene.remove(this.modelGroup);
     }
     this.modelGroup = new THREE.Group();
-    this.hairMeshes = [];
+    const physicsParts = [];
 
     obj.traverse((child) => {
       if (child.isMesh) {
         const name = child.name || "";
         const isHair = /hair/i.test(name);
-        if (isHair) {
-          this.hairMeshes.push({
+        const isWing = /wing/i.test(name);
+
+        if (isHair || isWing) {
+          physicsParts.push({
             obj: child,
             name,
-            basePos: child.position.clone()
+            kind: isHair ? "hair" : "wing",
+            basePos: child.position.clone(),
+            baseRot: child.rotation.clone()
           });
-          // Slight renderOrder boost prevents z-fighting on overlapping hair/skull surfaces
-          child.renderOrder = 2;
+          if (isHair) child.renderOrder = 2;
         }
 
-        const mats = Array.isArray(child.material) ? child.material : [child.material];
-        mats.forEach((m) => {
-          if (!m) return;
-          if (m.name && /outline/i.test(m.name)) {
-            m.side = THREE.BackSide;
-          } else {
-            m.side = THREE.DoubleSide;
-          }
-          if (isHair) {
-            m.polygonOffset = true;
-            m.polygonOffsetFactor = -1.5;
-            m.polygonOffsetUnits = -2.0;
-          }
-          if (m.map) {
-            m.map.colorSpace = THREE.SRGBColorSpace;
-            m.map.needsUpdate = true;
-          }
-          if (typeof m.roughness === "number") m.roughness = Math.max(m.roughness, 0.55);
-          m.needsUpdate = true;
-        });
+        if (Array.isArray(child.material)) {
+          child.material = child.material.map((m) => this._fixMaterial(m, isHair));
+        } else {
+          child.material = this._fixMaterial(child.material, isHair);
+        }
       }
     });
 
@@ -208,37 +251,16 @@ export class VTuberStage {
 
     this.modelGroup.add(obj);
     this.scene.add(this.modelGroup);
-    this.applyHairOffsets();
+    this.physics.registerParts(physicsParts);
     this.setCameraPreset("bust");
-  }
-
-  applyHairOffsets() {
-    // Nudge individual static GLB hair meshes upward/outward away from skull & torso
-    for (const item of this.hairMeshes) {
-      const { obj, name, basePos } = item;
-      let dx = 0;
-      let dy = this.hairOffset.lift;
-      let dz = 0;
-
-      if (/hairback/i.test(name)) {
-        dz = -this.hairOffset.back;
-      } else if (/hairbang|hairfront|hairmiddle/i.test(name)) {
-        dz = this.hairOffset.side * 0.45;
-      } else if (/hairside\.l/i.test(name)) {
-        dx = this.hairOffset.side;
-        dz = -this.hairOffset.back * 0.2;
-      } else if (/hairside\.r/i.test(name)) {
-        dx = -this.hairOffset.side;
-        dz = -this.hairOffset.back * 0.2;
-      }
-
-      obj.position.set(basePos.x + dx, basePos.y + dy, basePos.z + dz);
-    }
   }
 
   setHairOffset(partial) {
     this.hairOffset = { ...this.hairOffset, ...partial };
-    this.applyHairOffsets();
+  }
+
+  setPhysicsConfig(partial) {
+    this.physics.setConfig(partial);
   }
 
   async loadGLB(url, label = "model.glb") {
@@ -315,7 +337,18 @@ export class VTuberStage {
 
   setBrightness(val) {
     this.brightness = Number(val);
-    this.renderer.toneMappingExposure = this.brightness;
+    const b = THREE.MathUtils.clamp(this.brightness, 0.55, 1.35);
+    if (this.modelGroup) {
+      this.modelGroup.traverse((child) => {
+        if (!child.isMesh) return;
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        mats.forEach((m) => {
+          if (m && m.isMeshBasicMaterial && m.visible && m.color) {
+            m.color.setRGB(b, b, b);
+          }
+        });
+      });
+    }
   }
 
   setMotionEnabled(enabled) {
@@ -347,7 +380,7 @@ export class VTuberStage {
     try {
       if (isVrma) {
         if (!this.vrm) {
-          throw new Error("Load a rigged .VRM avatar first to play .VRMA bone animations (static .GLB meshes don't have a skeleton).");
+          throw new Error("Load a rigged .VRM avatar first to play .VRMA bone animations.");
         }
         this.vrmAnimLib =
           this.vrmAnimLib ||
@@ -422,11 +455,9 @@ export class VTuberStage {
     requestAnimationFrame(() => this._animate());
     const dt = Math.min(this.clock.getDelta(), 0.05);
     const t = this.clock.elapsedTime;
-    const m = MOOD_MOTION[this.mood] || MOOD_MOTION.calm;
 
     this.smoothEnergy = THREE.MathUtils.lerp(this.smoothEnergy, this.speakingEnergy, Math.min(1, dt * 16));
 
-    // Reactive studio halo & floor pulse
     const haloScale = 1 + this.smoothEnergy * 0.14;
     this.halo.scale.setScalar(haloScale);
     this.haloMat.opacity = 0.28 + this.smoothEnergy * 0.55;
@@ -439,15 +470,17 @@ export class VTuberStage {
       this.particles.position.y = Math.sin(t * 0.5) * 0.08;
     }
 
-    // Delegate movement & gesture choreography to animations.js
     this.animator.update(dt, t, this.smoothEnergy, {
       modelGroup: this.modelGroup,
       vrm: this.vrm,
       motionEnabled: this.motionEnabled
     });
 
-    if (this.vrm) {
+    if (!this.vrm) {
+      this.physics.update(dt, t, this.modelGroup, this.hairOffset);
+    }
 
+    if (this.vrm) {
       if (this.vrm.expressionManager) {
         this.blinkTimer -= dt;
         if (this.blinkTimer <= 0) {

@@ -151,6 +151,26 @@
         </label>
       </div>
 
+      <div class="sliders">
+        <div class="section-mini-title">Hair &amp; Wing Physics (<code>physics.js</code>)</div>
+        <label class="toggle-row">
+          <span>Enable spring physics</span>
+          <input type="checkbox" id="settingPhysicsEnabled" checked />
+        </label>
+        <label class="slider-field">
+          <div class="slider-top"><span>Bounce Strength</span><strong id="physBounceVal">1.00</strong></div>
+          <input type="range" id="settingPhysBounce" min="0.0" max="2.5" step="0.05" value="1.0" />
+        </label>
+        <label class="slider-field">
+          <div class="slider-top"><span>Spring Stiffness</span><strong id="physStiffVal">18</strong></div>
+          <input type="range" id="settingPhysStiff" min="6" max="36" step="1" value="18" />
+        </label>
+        <label class="slider-field">
+          <div class="slider-top"><span>Ambient Breeze</span><strong id="physWindVal">0.25</strong></div>
+          <input type="range" id="settingPhysWind" min="0.0" max="1.2" step="0.05" value="0.25" />
+        </label>
+      </div>
+
       <div class="field">
         <span>Test Animations (Auto-triggers from chat too)</span>
         <div class="chip-grid" id="gestureGrid"></div>

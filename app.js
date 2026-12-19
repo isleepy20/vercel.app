@@ -687,3 +687,34 @@ if (stopCustomAnimBtn) {
 }
 
 loadCustomAnimManifest();
+
+// Hair & Wing Physics UI bindings
+const physToggle = document.getElementById("settingPhysicsEnabled");
+if (physToggle) {
+  physToggle.checked = state.appearance.physicsEnabled !== false;
+  physToggle.addEventListener("change", () => {
+    state.appearance.physicsEnabled = physToggle.checked;
+    stage.setPhysicsConfig({ enabled: physToggle.checked });
+    saveJson(STORAGE_KEYS.appearance, state.appearance);
+  });
+}
+[
+  ["settingPhysBounce", "physBounceVal", "physicsBounce", "bounce", 2],
+  ["settingPhysStiff", "physStiffVal", "physicsStiffness", "stiffness", 0],
+  ["settingPhysWind", "physWindVal", "physicsWind", "wind", 2]
+].forEach(([id, valId, storeKey, cfgKey, digits]) => {
+  const inp = document.getElementById(id);
+  const lbl = document.getElementById(valId);
+  if (!inp || !lbl) return;
+  if (state.appearance[storeKey] !== undefined) {
+    inp.value = state.appearance[storeKey];
+    lbl.textContent = Number(inp.value).toFixed(digits);
+  }
+  inp.addEventListener("input", () => {
+    const v = Number(inp.value);
+    lbl.textContent = v.toFixed(digits);
+    state.appearance[storeKey] = v;
+    stage.setPhysicsConfig({ [cfgKey]: v });
+    saveJson(STORAGE_KEYS.appearance, state.appearance);
+  });
+});
