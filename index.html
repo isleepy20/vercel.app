@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Biboo v12 — 3D VTuber AI</title>
+  <title>Kasey v13 — 3D VTuber AI</title>
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -30,20 +30,20 @@
       <header class="hud-top">
         <div class="identity-pill glass">
           <span class="status-dot" id="statusDot"></span>
-          <span class="brand-name" id="aiTitle">Biboo</span>
-          <span class="ver-tag">v12</span>
+          <span class="brand-name" id="aiTitle">Kasey</span>
+          <span class="ver-tag">v13</span>
           <span class="mood-pill" id="moodPill">Calm</span>
         </div>
 
         <nav class="hud-actions">
-          <button class="icon-pill glass" id="toggleWakeBtn" type="button" title="Wake word mic (Hello)">🎙️</button>
+          <button class="icon-pill glass" id="toggleWakeBtn" type="button" title='Wake word mic ("Kasey")'>🎙️</button>
           <button class="icon-pill glass" id="toggleSpeechBtn" type="button" title="Voice output">🔊</button>
           <button class="icon-pill glass accent-pill" id="openStudioBtn" type="button" title="Changing Room &amp; Settings">✦</button>
           <button class="icon-pill glass" id="toggleChatBtn" type="button" title="Toggle chat">💬</button>
         </nav>
       </header>
 
-      <!-- Tiny live mic/caption status -->
+      <!-- Live mic / caption bar -->
       <div class="caption-bar glass hidden" id="captionBar">
         <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
         <span id="captionText"></span>
@@ -70,13 +70,13 @@
 
       <div class="chat-scroll" id="chatScroll">
         <div class="empty-state" id="emptyState">
-          <p>Tap 🎙️ to say <strong>"hello"</strong> or type below.</p>
+          <p>Tap 🎙️ and say <strong>"Kasey"</strong> to talk hands-free, or type below.</p>
         </div>
         <div class="messages" id="messages" aria-live="polite"></div>
       </div>
 
       <form class="composer" id="chatForm">
-        <textarea id="chatInput" rows="1" placeholder="Message…" autocomplete="off"></textarea>
+        <textarea id="chatInput" rows="1" placeholder="Message Kasey…" autocomplete="off"></textarea>
         <button type="submit" class="send-btn" id="sendBtn" aria-label="Send">↑</button>
       </form>
     </aside>
@@ -84,7 +84,7 @@
 
   <div class="backdrop hidden" id="backdrop"></div>
 
-  <!-- Unified Tabbed Studio Drawer (minimalist, zero clutter) -->
+  <!-- Unified Tabbed Studio Drawer -->
   <aside class="drawer glass hidden" id="studioDrawer">
     <div class="drawer-header">
       <div class="tab-bar" role="tablist">
@@ -96,25 +96,28 @@
       <button type="button" class="close-btn" id="closeStudioBtn" aria-label="Close">×</button>
     </div>
 
-    <!-- TAB 1: CHANGING ROOM -->
+    <!-- TAB 1: VISUAL CHANGING ROOM -->
     <div class="drawer-body tab-pane" id="tabRoom">
-      <div class="field">
-        <span>Accessories (Toggle On / Off)</span>
-        <div class="chip-grid" id="dressingToggles">
-          <button type="button" class="style-chip active" data-part="wings">Wings</button>
-          <button type="button" class="style-chip active" data-part="headphones">Headphones</button>
-          <button type="button" class="style-chip active" data-part="mask">Sleep Mask</button>
-          <button type="button" class="style-chip active" data-part="shoes">Slippers</button>
-          <button type="button" class="style-chip active" data-part="socks">Socks</button>
-          <button type="button" class="style-chip active" data-part="gems">Gems</button>
-          <button type="button" class="style-chip active" data-part="jewelry">Jewelry</button>
+      <div class="outfit-summary glass-card" id="outfitSummary">
+        <div class="summary-top">
+          <span class="section-mini-title">Currently Wearing</span>
+          <span class="wearing-count" id="wearingCount">8 / 8</span>
         </div>
+        <div class="wearing-strip" id="wearingStrip"></div>
       </div>
 
       <div class="field">
-        <span>Outfit Color / Style</span>
+        <div class="row-between">
+          <span class="field-title">Outfit Items (Add / Remove)</span>
+          <button type="button" class="mini-link" id="resetOutfitBtn">Reset All</button>
+        </div>
+        <div class="wardrobe-grid" id="wardrobeGrid"></div>
+      </div>
+
+      <div class="field">
+        <span class="field-title">Shirt Color / Style</span>
         <div class="swatch-row" id="outfitTintSwatches">
-          <button type="button" class="swatch active" data-tint="#ffffff" style="background:#ffffff" title="White"></button>
+          <button type="button" class="swatch active" data-tint="#ffffff" style="background:#ffffff" title="Original White"></button>
           <button type="button" class="swatch" data-tint="#e9d5ff" style="background:#e9d5ff" title="Lavender"></button>
           <button type="button" class="swatch" data-tint="#fbcfe8" style="background:#fbcfe8" title="Sakura"></button>
           <button type="button" class="swatch" data-tint="#bae6fd" style="background:#bae6fd" title="Sky"></button>
@@ -123,21 +126,32 @@
           <button type="button" class="swatch" data-tint="#fed7aa" style="background:#fed7aa" title="Peach"></button>
           <button type="button" class="swatch" data-tint="#475569" style="background:#475569" title="Slate"></button>
         </div>
-        <button type="button" class="btn-secondary" id="resetOutfitBtn">Reset outfit</button>
+      </div>
+
+      <div class="field vrm-box">
+        <span class="field-title">Upload Custom Outfit / Accessory</span>
+        <p class="helper-copy">Supports <strong>.GLB, .GLTF, .OBJ, .FBX, .VRM</strong></p>
+        <label class="file-btn">
+          + Add Custom Outfit File
+          <input type="file" id="outfitUploadInput" accept=".glb,.gltf,.obj,.fbx,.vrm" hidden />
+        </label>
+        <span class="helper-copy" id="outfitUploadStatus"></span>
+        <div class="custom-outfit-list" id="customOutfitList"></div>
       </div>
 
       <div class="field">
-        <span>Animations</span>
+        <span class="field-title">Animations</span>
         <div class="chip-grid" id="gestureGrid"></div>
       </div>
 
       <div class="field vrm-box">
-        <span>Swap Model (.VRM / .GLB)</span>
+        <span class="field-title">Swap Full Character Model</span>
+        <p class="helper-copy">Supports <strong>.VRM, .GLB, .GLTF, .OBJ, .FBX</strong></p>
         <label class="file-btn">
-          Upload .VRM / .GLB
-          <input type="file" id="modelUploadInput" accept=".vrm,.glb" hidden />
+          Upload Character Model
+          <input type="file" id="modelUploadInput" accept=".vrm,.glb,.gltf,.obj,.fbx" hidden />
         </label>
-        <button type="button" class="btn-secondary hidden" id="resetModelBtn">Back to Bijou</button>
+        <button type="button" class="btn-secondary hidden" id="resetModelBtn">Back to Default Model</button>
         <span class="helper-copy" id="uploadStatus"></span>
       </div>
     </div>
@@ -145,7 +159,7 @@
     <!-- TAB 2: STAGE, WALLPAPER & HAIR PHYSICS -->
     <div class="drawer-body tab-pane hidden" id="tabStage">
       <div class="field">
-        <span>Wallpaper &amp; Colors</span>
+        <span class="field-title">Wallpaper &amp; Colors</span>
         <div class="color-pair">
           <label><span>Top</span><input type="color" id="bgColorTop" value="#261d3a" /></label>
           <label><span>Bottom</span><input type="color" id="bgColorBot" value="#0d0a16" /></label>
@@ -159,7 +173,7 @@
           <input type="range" id="settingBgDim" min="0" max="80" step="5" value="20" />
         </label>
         <label class="file-btn">
-          Upload Wallpaper
+          Upload Wallpaper Image
           <input type="file" id="bgUploadInput" accept="image/*" hidden />
         </label>
         <button type="button" class="btn-secondary hidden" id="resetBgBtn">Reset wallpaper</button>
@@ -194,10 +208,10 @@
       </div>
 
       <div class="field vrm-box">
-        <span>Custom Animations (<code>.vrma</code> / <code>.glb</code>)</span>
+        <span class="field-title">Custom Animations (.VRMA / .GLB)</span>
         <div class="chip-grid" id="customAnimList"></div>
         <label class="file-btn">
-          Upload Animation
+          Upload Animation File
           <input type="file" id="animUploadInput" accept=".vrma,.glb" hidden />
         </label>
         <button type="button" class="btn-secondary hidden" id="stopCustomAnimBtn">Stop animation</button>
@@ -208,11 +222,17 @@
     <!-- TAB 3: VOICE & WAKE WORD -->
     <div class="drawer-body tab-pane hidden" id="tabVoice">
       <div class="sliders">
-        <div class="section-mini-title">Natural Voice &amp; Wake Word</div>
+        <div class="section-mini-title">Device Mic &amp; Wake Word</div>
+        <div class="mic-status-box">
+          <span class="status-dot" id="micStatusDot"></span>
+          <span id="micStatusText">Mic off — tap 🎙️ above or button below</span>
+        </div>
+        <button type="button" class="btn-primary" id="enableMicBtn">Enable Mic ("Kasey")</button>
         <label class="field">
-          <span>Wake Word (tap 🎙️ to listen)</span>
-          <input type="text" id="settingWakeWord" maxlength="24" placeholder="hello" value="hello" />
+          <span>Wake Word</span>
+          <input type="text" id="settingWakeWord" maxlength="24" placeholder="Kasey" value="Kasey" />
         </label>
+        <p class="helper-copy">Also catches common spellings like Casey, Kacy, Kaycee, and "Hey Kasey". Once she finishes speaking, she listens again automatically.</p>
         <label class="field">
           <span>Studio Voice</span>
           <select id="settingTtsVoice">
@@ -232,12 +252,12 @@
       </div>
 
       <label class="field">
-        <span>Name</span>
-        <input type="text" id="settingName" maxlength="32" placeholder="Biboo" />
+        <span class="field-title">Name</span>
+        <input type="text" id="settingName" maxlength="32" placeholder="Kasey" />
       </label>
 
       <label class="field">
-        <span>Personality</span>
+        <span class="field-title">Personality</span>
         <select id="settingPreset">
           <option value="vtuber">VTuber Friend</option>
           <option value="candid">Candid Peer</option>
@@ -247,7 +267,7 @@
       </label>
 
       <label class="field">
-        <span>Personal Context / Style</span>
+        <span class="field-title">Personal Context / Style</span>
         <textarea id="settingContext" rows="3" placeholder="Backstory, humor, or notes…"></textarea>
       </label>
 

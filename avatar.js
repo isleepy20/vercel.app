@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
+import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { AnimationController } from "./animations.js";
 import { HairAndBodyPhysics } from "./physics.js";
 
@@ -23,7 +25,7 @@ export class VTuberStage {
     this.hairOffset = {
       lift: Number(opts.hairLift ?? 0.08),
       back: Number(opts.hairBack ?? 0.28),
-      side: Number(opts.hairSide ?? 0.06)
+      side: Number(opts.hairSide ?? 0.08)
     };
 
     this.speakingEnergy = 0;
@@ -36,6 +38,8 @@ export class VTuberStage {
     this.modelGroup = null;
     this.partGroups = {};
     this.clothMats = [];
+    this.customOutfits = new Map();
+    this.customOutfitSeq = 0;
     this.vrm = null;
     this.vrmLib = null;
     this.vrmAnimLib = null;
@@ -76,10 +80,8 @@ export class VTuberStage {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    // Keep exact original pastel Sketchfab colors without over-exposing unlit textures to white
     this.renderer.toneMapping = THREE.NoToneMapping;
 
-    // Full unrestricted 360-degree camera orbit (up, down, all around, zoom, and pan)
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.target.set(0, 1.18, 0);
     this.controls.enableDamping = true;
@@ -158,8 +160,6 @@ export class VTuberStage {
     if (!m) return m;
     const matName = m.name || "";
 
-    // Hide the black inverted-hull outline shell completely so hair/shirt/face
-    // NEVER turn black from any camera angle
     if (/outline/i.test(matName)) {
       return new THREE.MeshBasicMaterial({
         name: matName,
@@ -170,9 +170,6 @@ export class VTuberStage {
       });
     }
 
-    // Use emissiveMap for Cloth & Acc (they stored their real white/pastel texture
-    // in emissiveTexture with baseColorFactor=[0,0,0,1]), and base map for Hair/Head/Body.
-    // MeshBasicMaterial keeps the exact true Sketchfab color identical from EVERY 360° angle!
     const tex = (/^(cloth|acc)$/i.test(matName) && m.emissiveMap) ? m.emissiveMap : (m.map || m.emissiveMap);
 
     if (tex) {
@@ -208,7 +205,8 @@ export class VTuberStage {
       this.scene.remove(this.modelGroup);
     }
     this.modelGroup = new THREE.Group();
-    this.partGroups = { wings: [], headphones: [], mask: [], shoes: [], socks: [], gems: [], jewelry: [] };
+    this.customOutfitRoot = new THREE.Group();
+    this.partGroups = { wings: [], headphones: [], mask: [], shoes: [], socks: [], gems: [], jewelry: [], shirt: [] };
     this.clothMats = [];
     const physicsParts = [];
 
@@ -229,7 +227,6 @@ export class VTuberStage {
           if (isHair) child.renderOrder = 2;
         }
 
-        // Index accessory & outfit meshes for the Dressing Room toggles
         if (/^Wings$/i.test(name)) this.partGroups.wings.push(child);
         else if (/^Headphone$/i.test(name)) this.partGroups.headphones.push(child);
         else if (/^BitMat$/i.test(name)) this.partGroups.mask.push(child);
@@ -237,6 +234,7 @@ export class VTuberStage {
         else if (/^Tat$/i.test(name)) this.partGroups.socks.push(child);
         else if (/gem/i.test(name)) this.partGroups.gems.push(child);
         else if (/vong/i.test(name)) this.partGroups.jewelry.push(child);
+        else if (/^Ao$/i.test(name)) this.partGroups.shirt.push(child);
 
         if (Array.isArray(child.material)) {
           child.material = child.material.map((m) => this._fixMaterial(m, isHair));
@@ -244,7 +242,6 @@ export class VTuberStage {
           child.material = this._fixMaterial(child.material, isHair);
         }
 
-        // Track shirt material for live outfit color switching
         if (/^Ao$/i.test(name)) {
           const mats = Array.isArray(child.material) ? child.material : [child.material];
           mats.forEach((m) => { if (m && m.color && m.visible) this.clothMats.push(m); });
@@ -269,9 +266,145 @@ export class VTuberStage {
     obj.position.y -= sBox.min.y;
 
     this.modelGroup.add(obj);
+    this.modelGroup.add(this.customOutfitRoot);
+
+    // Re-attach any custom outfits already loaded by the user
+    this.customOutfits.forEach((entry) => {
+      if (entry.obj) this.customOutfitRoot.add(entry.obj);
+    });
+
     this.scene.add(this.modelGroup);
     this.physics.registerParts(physicsParts);
-    this.setCameraPreset("bust");
+    this.setCameraPreset("wide");
+  }
+
+  async _parse3DFile(file) {
+    const ext = (file.name.split(".").pop() || "").toLowerCase();
+    const url = URL.createObjectURL(file);
+    try {
+      if (ext === "vrm") {
+        this.vrmLib =
+          this.vrmLib ||
+          (await import("https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/three-vrm.module.js"));
+        const loader = new GLTFLoader();
+        loader.register((parser) => new this.vrmLib.VRMLoaderPlugin(parser));
+        const gltf = await loader.loadAsync(url);
+        const vrm = gltf.userData.vrm;
+        if (!vrm) throw new Error("Not a valid VRM file.");
+        this.vrmLib.VRMUtils.rotateVRM0(vrm);
+        return { object: vrm.scene, vrm, ext };
+      }
+      if (ext === "glb" || ext === "gltf") {
+        const loader = new GLTFLoader();
+        const gltf = await loader.loadAsync(url);
+        return { object: gltf.scene, vrm: null, ext };
+      }
+      if (ext === "obj") {
+        const loader = new OBJLoader();
+        const obj = await loader.loadAsync(url);
+        return { object: obj, vrm: null, ext };
+      }
+      if (ext === "fbx") {
+        const loader = new FBXLoader();
+        const obj = await loader.loadAsync(url);
+        return { object: obj, vrm: null, ext };
+      }
+      throw new Error(`Unsupported format ".${ext}". Use .glb, .gltf, .obj, .fbx, or .vrm.`);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async addCustomOutfitFile(file) {
+    if (!this.modelGroup) throw new Error("Wait for the base model to finish loading first.");
+    const { object, ext } = await this._parse3DFile(file);
+
+    object.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = false;
+        child.receiveShadow = false;
+        const fix = (m) => {
+          if (!m) {
+            return new THREE.MeshStandardMaterial({ color: 0xe9d5ff, roughness: 0.7, side: THREE.DoubleSide });
+          }
+          if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
+          m.side = THREE.DoubleSide;
+          return m;
+        };
+        child.material = Array.isArray(child.material) ? child.material.map(fix) : fix(child.material);
+      }
+    });
+
+    const box = new THREE.Box3().setFromObject(object);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+    const baseScale = 0.85 / maxDim;
+
+    const wrapper = new THREE.Group();
+    object.position.sub(center);
+    wrapper.add(object);
+    wrapper.scale.setScalar(baseScale);
+    wrapper.position.set(0, 1.05, 0.02);
+
+    this.customOutfitRoot.add(wrapper);
+
+    const id = `outfit_${++this.customOutfitSeq}`;
+    const entry = {
+      id,
+      name: file.name,
+      ext: ext.toUpperCase(),
+      obj: wrapper,
+      baseScale,
+      scale: 1.0,
+      posY: 1.05,
+      posZ: 0.02,
+      visible: true
+    };
+    this.customOutfits.set(id, entry);
+    return {
+      id: entry.id,
+      name: entry.name,
+      ext: entry.ext,
+      scale: entry.scale,
+      posY: entry.posY,
+      posZ: entry.posZ,
+      visible: entry.visible
+    };
+  }
+
+  setCustomOutfitVisible(id, visible) {
+    const entry = this.customOutfits.get(id);
+    if (!entry) return;
+    entry.visible = Boolean(visible);
+    entry.obj.visible = entry.visible;
+  }
+
+  updateCustomOutfitTransform(id, { scale, posY, posZ }) {
+    const entry = this.customOutfits.get(id);
+    if (!entry) return;
+    if (typeof scale === "number") {
+      entry.scale = scale;
+      entry.obj.scale.setScalar(entry.baseScale * scale);
+    }
+    if (typeof posY === "number") {
+      entry.posY = posY;
+      entry.obj.position.y = posY;
+    }
+    if (typeof posZ === "number") {
+      entry.posZ = posZ;
+      entry.obj.position.z = posZ;
+    }
+  }
+
+  deleteCustomOutfit(id) {
+    const entry = this.customOutfits.get(id);
+    if (!entry) return;
+    this.customOutfitRoot?.remove(entry.obj);
+    this.customOutfits.delete(id);
   }
 
   setHairOffset(partial) {
@@ -299,31 +432,15 @@ export class VTuberStage {
   }
 
   async loadFile(file) {
-    const url = URL.createObjectURL(file);
-    const isVrm = /\.vrm$/i.test(file.name);
     this.onLoadStatus({ loading: true, text: `Loading ${file.name}...` });
     try {
-      if (isVrm) {
-        this.vrmLib =
-          this.vrmLib ||
-          (await import("https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/three-vrm.module.js"));
-        const loader = new GLTFLoader();
-        loader.register((parser) => new this.vrmLib.VRMLoaderPlugin(parser));
-        const gltf = await loader.loadAsync(url);
-        const vrm = gltf.userData.vrm;
-        if (!vrm) throw new Error("Not a valid VRM file.");
-        this.vrmLib.VRMUtils.rotateVRM0(vrm);
-        this.vrm = vrm;
-        this._normalizeAndMount(vrm.scene);
-        this._relaxVrmPose(vrm);
-        this.onLoadStatus({ loading: false, label: file.name, isVrm: true });
-      } else {
-        await this.loadGLB(url, file.name);
-      }
+      const { object, vrm, ext } = await this._parse3DFile(file);
+      this.vrm = vrm;
+      this._normalizeAndMount(object);
+      if (vrm) this._relaxVrmPose(vrm);
+      this.onLoadStatus({ loading: false, label: file.name, isVrm: ext === "vrm" });
     } catch (err) {
       this.onLoadStatus({ loading: false, error: err?.message || "Failed to load model." });
-    } finally {
-      URL.revokeObjectURL(url);
     }
   }
 
@@ -354,8 +471,9 @@ export class VTuberStage {
     if (this.particleMat) this.particleMat.color.setHex(t.particle);
   }
 
-
   setPartVisible(groupKey, isVisible) {
+    // Keep the shirt mesh on (safety boundary); allow swapping its color/style
+    if (groupKey === "shirt") return;
     const arr = this.partGroups[groupKey] || [];
     arr.forEach((mesh) => { mesh.visible = Boolean(isVisible); });
   }
@@ -466,7 +584,7 @@ export class VTuberStage {
       this.camera.position.set(0, 1.32, 1.9);
       this.controls.target.set(0, 1.24, 0);
     } else {
-      this.camera.position.set(0, 1.15, 3.15);
+      this.camera.position.set(0, 1.0, 2.95);
       this.controls.target.set(0, 0.9, 0);
     }
     this.controls.update();

@@ -3,17 +3,17 @@ import { GESTURE_LIST, detectGestureFromText, gestureFromMood, pickTalkGesture }
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v12",
+  settings: "biboo_ai_settings_v13",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v12"
+  appearance: "biboo_ai_appearance_v13"
 };
 
 const DEFAULT_SETTINGS = {
-  name: "Biboo",
+  name: "Kasey",
   preset: "vtuber",
   speechEnabled: true,
   ttsVoice: "Kore",
-  wakeWord: "hello",
+  wakeWord: "Kasey",
   contextNotes: ""
 };
 
@@ -32,6 +32,17 @@ const DEFAULT_APPEARANCE = {
   bgDim: 20
 };
 
+const WARDROBE_ITEMS = [
+  { key: "shirt", name: "Sleep Shirt", icon: "👕", locked: true },
+  { key: "wings", name: "Wings", icon: "🪽" },
+  { key: "headphones", name: "Headphones", icon: "🎧" },
+  { key: "mask", name: "Sleep Mask", icon: "😴" },
+  { key: "shoes", name: "Slippers", icon: " slippers".includes("slip") ? "🥿" : "👟" },
+  { key: "socks", name: "Socks", icon: "🧦" },
+  { key: "gems", name: "Crystals & Gems", icon: "💎" },
+  { key: "jewelry", name: "Bracelet & Rings", icon: "📿" }
+];
+
 const load = (k, f) => { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : f; } catch { return f; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
@@ -43,7 +54,8 @@ const state = {
   busy: false,
   isSpeaking: false,
   lastSpokenText: "",
-  lastMood: "calm"
+  lastMood: "calm",
+  customOutfits: []
 };
 
 const $ = (id) => document.getElementById(id);
@@ -58,7 +70,7 @@ const stage = new VTuberStage($("avatarCanvas"), {
   }
 });
 
-// Audio + seamless uninterrupted playback
+// Audio + uninterrupted playback with browser voice fallback if TTS endpoint errors
 let audioCtx = null;
 let activeAudio = null;
 let activeUrl = null;
@@ -71,14 +83,38 @@ function stopAudio() {
   if (analyserRaf) { cancelAnimationFrame(analyserRaf); analyserRaf = null; }
   if (activeAudio) { activeAudio.pause(); activeAudio.currentTime = 0; activeAudio = null; }
   if (activeUrl) { URL.revokeObjectURL(activeUrl); activeUrl = null; }
+  if ("speechSynthesis" in window) { try { window.speechSynthesis.cancel(); } catch {} }
   state.isSpeaking = false;
   stage.setSpeakingEnergy(0);
-  $("captionBar").classList.add("hidden");
+  if (!wakeOn) $("captionBar").classList.add("hidden");
+  else if (listeningForCommand) showCaption('Listening to you…');
 }
 
 function showCaption(text) {
   $("captionText").textContent = text.length > 110 ? `${text.slice(0, 107)}…` : text;
   $("captionBar").classList.remove("hidden");
+}
+
+function speakBrowserFallback(text, mood) {
+  if (!("speechSynthesis" in window)) { stopAudio(); return; }
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.02;
+    u.pitch = 1.1;
+    state.isSpeaking = true;
+    showCaption(text);
+    stage.setSpeakingEnergy(0.65);
+    talkTimer = setInterval(() => {
+      if (!state.isSpeaking) return;
+      stage.playGesture(pickTalkGesture(mood), 2.6);
+    }, 3000);
+    u.onend = () => stopAudio();
+    u.onerror = () => stopAudio();
+    window.speechSynthesis.speak(u);
+  } catch {
+    stopAudio();
+  }
 }
 
 async function speak(text, mood = "calm") {
@@ -96,9 +132,8 @@ async function speak(text, mood = "calm") {
       body: JSON.stringify({ text, mood, voice: state.settings.ttsVoice || "Kore" })
     });
     if (!res.ok) {
-      state.isSpeaking = false;
-      $("captionBar").classList.add("hidden");
-      $("voiceTestStatus").textContent = `TTS error (${res.status})`;
+      $("voiceTestStatus").textContent = `Studio TTS unavailable (${res.status}) — using device voice`;
+      speakBrowserFallback(text, mood);
       return;
     }
 
@@ -138,80 +173,166 @@ async function speak(text, mood = "calm") {
     }, 3000);
 
     audio.addEventListener("ended", stopAudio);
-    audio.addEventListener("error", stopAudio);
+    audio.addEventListener("error", () => speakBrowserFallback(text, mood));
     $("voiceTestStatus").textContent = `Speaking (${state.settings.ttsVoice})`;
     await audio.play();
   } catch {
-    stopAudio();
+    speakBrowserFallback(text, mood);
   }
 }
 
-// Wake Word + continuous user-speech detection
+// Device Mic & Wake Word ("Kasey" + phonetic speech-to-text variants)
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognition = null;
 let wakeOn = false;
+let listeningForCommand = false;
+let commandUntil = 0;
 let lastWakeAt = 0;
+let restartTimer = null;
+
+function getWakePatterns() {
+  const custom = (state.settings.wakeWord || "Kasey").toLowerCase().trim();
+  const variants = new Set([custom]);
+  if (custom === "kasey" || custom === "casey") {
+    ["kasey", "casey", "kacy", "kaycee", "kacie", "kaysie", "kc", "hey kasey", "hey casey", "hi kasey", "hi casey"].forEach((v) => variants.add(v));
+  }
+  return Array.from(variants).filter(Boolean).sort((a, b) => b.length - a.length);
+}
+
+function findWakeMatch(lowerText) {
+  const patterns = getWakePatterns();
+  for (const p of patterns) {
+    const idx = lowerText.indexOf(p);
+    if (idx !== -1) return { pattern: p, index: idx };
+  }
+  return null;
+}
+
+function setMicStatus(dotClass, msg) {
+  $("micStatusDot").className = `status-dot ${dotClass}`;
+  $("micStatusText").textContent = msg;
+}
 
 function updateWakeUI() {
+  const wake = state.settings.wakeWord || "Kasey";
   const btn = $("toggleWakeBtn");
   btn.classList.toggle("listening", wakeOn);
-  btn.title = wakeOn ? `Listening for "${state.settings.wakeWord || "hello"}"` : "Wake word mic";
+  btn.title = wakeOn ? `Listening for "${wake}"` : `Wake word mic ("${wake}")`;
+  $("enableMicBtn").textContent = wakeOn ? `Stop Mic ("${wake}")` : `Enable Mic ("${wake}")`;
+  if (!wakeOn) setMicStatus("", `Mic off — tap 🎙️ or Enable Mic`);
+}
+
+function scheduleRestart() {
+  clearTimeout(restartTimer);
+  if (!wakeOn) return;
+  restartTimer = setTimeout(() => {
+    if (!wakeOn) return;
+    try { recognition?.start(); } catch {}
+  }, 260);
 }
 
 async function startWake() {
-  if (!SpeechRec) { alert("Speech recognition requires Chrome on desktop or Android."); return; }
+  if (!SpeechRec) {
+    setMicStatus("err", "Speech recognition requires Chrome on desktop or Android.");
+    alert("Speech recognition requires Chrome on desktop or Android.");
+    return;
+  }
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-    s.getTracks().forEach((t) => t.stop());
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop());
   } catch {
-    alert("Allow microphone permission to use the wake word.");
+    setMicStatus("err", "Mic permission denied. Allow microphone access in browser settings.");
+    alert("Allow microphone permission so Kasey can hear you.");
     return;
   }
 
+  // Unlock AudioContext on user gesture so voice plays right away
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") await audioCtx.resume();
+  } catch {}
+
+  if (recognition) { try { recognition.abort(); } catch {} }
   recognition = new SpeechRec();
   recognition.continuous = true;
   recognition.interimResults = true;
-  recognition.lang = "en-US";
+  recognition.lang = navigator.language || "en-US";
+
+  recognition.onstart = () => {
+    setMicStatus("live", `Mic active · Say "${state.settings.wakeWord || "Kasey"}"`);
+  };
 
   recognition.onresult = (event) => {
-    // NEVER interrupt Biboo while she is actively speaking!
+    // Never interrupt Kasey while she is thinking or speaking
     if (state.busy || state.isSpeaking) return;
+
     const res = event.results[event.results.length - 1];
-    if (!res) return;
+    if (!res || !res[0]) return;
     const text = res[0].transcript.trim();
     const lower = text.toLowerCase();
-    const wake = (state.settings.wakeWord || "hello").toLowerCase().trim();
+    const match = findWakeMatch(lower);
+    const now = Date.now();
+    const inFollowup = listeningForCommand && now < commandUntil;
 
-    if (res.isFinal) {
-      const idx = lower.indexOf(wake);
-      const now = Date.now();
-      if (idx !== -1 && now - lastWakeAt > 1800) {
-        lastWakeAt = now;
-        const after = text.slice(idx + wake.length).replace(/^[,.\s]+/, "").trim();
-        stage.playGesture("wave", 2.6);
-        setMood("happy");
-        sendMessage(after || "Hello!");
+    if (!res.isFinal) {
+      if (match || inFollowup) {
+        showCaption(`Heard: "${text}"`);
       }
-    } else if (lower.includes(wake)) {
-      showCaption(`Heard you: "${text}"`);
+      return;
+    }
+
+    if (match && now - lastWakeAt > 1400) {
+      lastWakeAt = now;
+      const after = text.slice(match.index + match.pattern.length).replace(/^[,.\s]+/, "").trim();
+      stage.playGesture("wave", 2.4);
+      setMood("happy");
+      if (after.length >= 2) {
+        listeningForCommand = false;
+        sendMessage(after);
+      } else {
+        listeningForCommand = true;
+        commandUntil = now + 12000;
+        showCaption("Yes? I'm listening…");
+        setMicStatus("live", "Heard wake word · Ask your question now!");
+      }
+      return;
+    }
+
+    if (inFollowup && text.length >= 2) {
+      listeningForCommand = false;
+      sendMessage(text);
+    }
+  };
+
+  recognition.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      setMicStatus("err", "Microphone permission blocked by browser.");
+      stopWake();
+      return;
+    }
+    if (e.error !== "no-speech" && e.error !== "aborted") {
+      setMicStatus("demo", `Mic notice: ${e.error} — retrying…`);
     }
   };
 
   recognition.onend = () => {
-    if (wakeOn) setTimeout(() => { try { recognition?.start(); } catch {} }, 250);
+    scheduleRestart();
   };
-  recognition.onerror = () => {};
 
   wakeOn = true;
   updateWakeUI();
-  showCaption(`Listening for "${state.settings.wakeWord || "hello"}"…`);
-  setTimeout(() => { if (!state.isSpeaking) $("captionBar").classList.add("hidden"); }, 1800);
+  setMicStatus("live", `Mic active · Say "${state.settings.wakeWord || "Kasey"}"`);
+  showCaption(`Listening for "${state.settings.wakeWord || "Kasey"}"…`);
+  setTimeout(() => { if (!state.isSpeaking && !listeningForCommand) $("captionBar").classList.add("hidden"); }, 2200);
   try { recognition.start(); } catch {}
 }
 
 function stopWake() {
   wakeOn = false;
+  listeningForCommand = false;
+  clearTimeout(restartTimer);
   updateWakeUI();
+  if (!state.isSpeaking) $("captionBar").classList.add("hidden");
   try { recognition?.stop(); } catch {}
 }
 
@@ -252,6 +373,169 @@ function renderMemories() {
   });
 }
 
+// Visual Changing Room rendering
+function renderWardrobe() {
+  const grid = $("wardrobeGrid");
+  const strip = $("wearingStrip");
+  grid.innerHTML = "";
+  strip.innerHTML = "";
+
+  let wornCount = 0;
+  WARDROBE_ITEMS.forEach((item) => {
+    const isWorn = item.locked ? true : (state.appearance.parts || {})[item.key] !== false;
+    if (isWorn) {
+      wornCount += 1;
+      const badge = document.createElement("span");
+      badge.className = "worn-badge";
+      badge.textContent = `${item.icon} ${item.name}`;
+      strip.appendChild(badge);
+    }
+
+    const card = document.createElement("div");
+    card.className = `wardrobe-card ${isWorn ? "worn" : "removed"}`;
+
+    const top = document.createElement("div");
+    top.className = "wardrobe-card-top";
+    const icon = document.createElement("div");
+    icon.className = "wardrobe-icon";
+    icon.textContent = item.icon;
+
+    const meta = document.createElement("div");
+    meta.className = "wardrobe-meta";
+    const name = document.createElement("div");
+    name.className = "wardrobe-name";
+    name.textContent = item.name;
+    const st = document.createElement("div");
+    st.className = "wardrobe-state";
+    st.textContent = item.locked ? "Wearing · Color below" : (isWorn ? "Wearing" : "Removed");
+    meta.append(name, st);
+    top.append(icon, meta);
+
+    const actions = document.createElement("div");
+    actions.className = "wardrobe-actions";
+    if (item.locked) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-add";
+      btn.disabled = true;
+      btn.textContent = "Base Outfit";
+      actions.appendChild(btn);
+    } else {
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "btn-add";
+      addBtn.textContent = "+ Add";
+      addBtn.disabled = isWorn;
+      addBtn.onclick = () => {
+        state.appearance.parts = { ...(state.appearance.parts || {}), [item.key]: true };
+        stage.setPartVisible(item.key, true);
+        save(KEYS.appearance, state.appearance);
+        renderWardrobe();
+      };
+
+      const remBtn = document.createElement("button");
+      remBtn.type = "button";
+      remBtn.className = "btn-remove";
+      remBtn.textContent = "Remove";
+      remBtn.disabled = !isWorn;
+      remBtn.onclick = () => {
+        state.appearance.parts = { ...(state.appearance.parts || {}), [item.key]: false };
+        stage.setPartVisible(item.key, false);
+        save(KEYS.appearance, state.appearance);
+        renderWardrobe();
+      };
+      actions.append(addBtn, remBtn);
+    }
+
+    card.append(top, actions);
+    grid.appendChild(card);
+  });
+
+  state.customOutfits.forEach((o) => {
+    if (o.visible) {
+      wornCount += 1;
+      const badge = document.createElement("span");
+      badge.className = "worn-badge";
+      badge.textContent = `👗 ${o.name.replace(/\.[^.]+$/, "")}`;
+      strip.appendChild(badge);
+    }
+  });
+
+  $("wearingCount").textContent = `${wornCount} / ${WARDROBE_ITEMS.length + state.customOutfits.length}`;
+}
+
+function renderCustomOutfits() {
+  const list = $("customOutfitList");
+  list.innerHTML = "";
+  state.customOutfits.forEach((o) => {
+    const card = document.createElement("div");
+    card.className = "custom-outfit-card";
+
+    const head = document.createElement("div");
+    head.className = "custom-outfit-head";
+    const title = document.createElement("span");
+    title.className = "custom-outfit-name";
+    title.textContent = `${o.ext} · ${o.name}`;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "mini-btn danger";
+    del.textContent = "Delete";
+    del.onclick = () => {
+      stage.deleteCustomOutfit(o.id);
+      state.customOutfits = state.customOutfits.filter((x) => x.id !== o.id);
+      renderCustomOutfits();
+      renderWardrobe();
+    };
+    head.append(title, del);
+
+    const actions = document.createElement("div");
+    actions.className = "wardrobe-actions";
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn-add";
+    addBtn.textContent = "+ Wear";
+    addBtn.disabled = o.visible;
+    addBtn.onclick = () => {
+      o.visible = true;
+      stage.setCustomOutfitVisible(o.id, true);
+      renderCustomOutfits();
+      renderWardrobe();
+    };
+    const remBtn = document.createElement("button");
+    remBtn.type = "button";
+    remBtn.className = "btn-remove";
+    remBtn.textContent = "Remove";
+    remBtn.disabled = !o.visible;
+    remBtn.onclick = () => {
+      o.visible = false;
+      stage.setCustomOutfitVisible(o.id, false);
+      renderCustomOutfits();
+      renderWardrobe();
+    };
+    actions.append(addBtn, remBtn);
+
+    const sliders = document.createElement("div");
+    sliders.className = "custom-fit-sliders";
+    const mk = (lbl, min, max, step, val, onChange) => {
+      const l = document.createElement("label");
+      l.textContent = lbl;
+      const inp = document.createElement("input");
+      inp.type = "range"; inp.min = min; inp.max = max; inp.step = step; inp.value = val;
+      inp.oninput = () => onChange(Number(inp.value));
+      l.appendChild(inp);
+      return l;
+    };
+    sliders.append(
+      mk("Scale", "0.2", "2.5", "0.05", o.scale, (v) => { o.scale = v; stage.updateCustomOutfitTransform(o.id, { scale: v }); }),
+      mk("Height", "0.0", "1.8", "0.02", o.posY, (v) => { o.posY = v; stage.updateCustomOutfitTransform(o.id, { posY: v }); }),
+      mk("Depth", "-0.6", "0.6", "0.02", o.posZ, (v) => { o.posZ = v; stage.updateCustomOutfitTransform(o.id, { posZ: v }); })
+    );
+
+    card.append(head, actions, sliders);
+    list.appendChild(card);
+  });
+}
+
 function applyBg() {
   const { bgImage, bgTop, bgBot, bgBlur = 0, bgDim = 20 } = state.appearance;
   $("bgBlurVal").textContent = `${bgBlur}px`;
@@ -281,7 +565,7 @@ async function checkStatus() {
     const r = await fetch("/api/chat");
     const d = await r.json();
     $("statusDot").className = d.configured ? "status-dot live" : "status-dot demo";
-    $("modelTag").textContent = d.configured ? `Live · ${d.model}` : "Demo mode";
+    $("modelTag").textContent = d.configured ? `Live · ${d.model}` : "Demo mode (set GEMINI_API_KEY)";
   } catch {
     $("statusDot").className = "status-dot demo";
     $("modelTag").textContent = "Offline preview";
@@ -297,6 +581,7 @@ async function sendMessage(raw) {
   const ug = detectGestureFromText(text);
   if (ug) stage.playGesture(ug, 2.4);
   setMood("thinking");
+  showCaption("Thinking…");
 
   state.messages.push({ role: "user", content: text });
   save(KEYS.messages, state.messages);
@@ -304,10 +589,14 @@ async function sendMessage(raw) {
   const idx = state.messages.push({ role: "assistant", content: "…" }) - 1;
   renderMessages();
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 18000);
+
   try {
     const r = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
       body: JSON.stringify({
         messages: state.messages.slice(0, idx),
         settings: state.settings,
@@ -316,7 +605,10 @@ async function sendMessage(raw) {
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
-      state.messages[idx] = { role: "assistant", content: d.error || `Error ${r.status}`, error: true };
+      const errMsg = d.error || `Server error (${r.status})`;
+      state.messages[idx] = { role: "assistant", content: errMsg, error: true };
+      setMood("calm");
+      showCaption(errMsg);
     } else {
       state.messages[idx] = { role: "assistant", content: d.reply };
       const mood = d.mood || "happy";
@@ -324,9 +616,13 @@ async function sendMessage(raw) {
       stage.playGesture(d.gesture || gestureFromMood(mood), 3.0);
       speak(d.reply, mood);
     }
-  } catch {
-    state.messages[idx] = { role: "assistant", content: "Couldn't reach server.", error: true };
+  } catch (err) {
+    const msg = err?.name === "AbortError" ? "Reply timed out — try again." : "Couldn't reach server.";
+    state.messages[idx] = { role: "assistant", content: msg, error: true };
+    setMood("calm");
+    showCaption(msg);
   } finally {
+    clearTimeout(timeout);
     save(KEYS.messages, state.messages);
     renderMessages();
     state.busy = false;
@@ -340,6 +636,7 @@ $("chatInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage($("chatInput").value); }
 });
 $("toggleWakeBtn").onclick = () => (wakeOn ? stopWake() : startWake());
+$("enableMicBtn").onclick = () => (wakeOn ? stopWake() : startWake());
 $("toggleSpeechBtn").onclick = () => {
   state.settings.speechEnabled = !state.settings.speechEnabled;
   save(KEYS.settings, state.settings);
@@ -368,26 +665,11 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   };
 });
 
-// Changing Room bindings
-document.querySelectorAll("#dressingToggles [data-part]").forEach((btn) => {
-  const part = btn.dataset.part;
-  if ((state.appearance.parts || {})[part] === false) {
-    btn.classList.remove("active");
-    setTimeout(() => stage.setPartVisible(part, false), 650);
-  }
-  btn.onclick = () => {
-    const on = !btn.classList.contains("active");
-    btn.classList.toggle("active", on);
-    stage.setPartVisible(part, on);
-    state.appearance.parts = { ...(state.appearance.parts || {}), [part]: on };
-    save(KEYS.appearance, state.appearance);
-  };
-});
-
+// Shirt color swatches
 document.querySelectorAll("#outfitTintSwatches [data-tint]").forEach((btn) => {
   const saved = state.appearance.outfitTint || "#ffffff";
   btn.classList.toggle("active", btn.dataset.tint === saved);
-  if (btn.dataset.tint === saved) setTimeout(() => stage.setOutfitTint(saved), 650);
+  if (btn.dataset.tint === saved) setTimeout(() => stage.setOutfitTint(saved), 700);
   btn.onclick = () => {
     document.querySelectorAll("#outfitTintSwatches [data-tint]").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
@@ -401,9 +683,35 @@ $("resetOutfitBtn").onclick = () => {
   state.appearance.parts = {};
   state.appearance.outfitTint = "#ffffff";
   save(KEYS.appearance, state.appearance);
-  document.querySelectorAll("#dressingToggles [data-part]").forEach((b) => { b.classList.add("active"); stage.setPartVisible(b.dataset.part, true); });
+  WARDROBE_ITEMS.forEach((item) => { if (!item.locked) stage.setPartVisible(item.key, true); });
   document.querySelectorAll("#outfitTintSwatches [data-tint]").forEach((b) => b.classList.toggle("active", b.dataset.tint === "#ffffff"));
   stage.setOutfitTint("#ffffff");
+  renderWardrobe();
+};
+
+// Apply saved hidden parts once model mounts
+setTimeout(() => {
+  Object.entries(state.appearance.parts || {}).forEach(([k, v]) => {
+    if (v === false) stage.setPartVisible(k, false);
+  });
+}, 800);
+
+// Custom Outfit file upload (.glb, .gltf, .obj, .fbx, .vrm)
+$("outfitUploadInput").onchange = async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  $("outfitUploadStatus").textContent = `Adding ${f.name}…`;
+  try {
+    const added = await stage.addCustomOutfitFile(f);
+    state.customOutfits.push(added);
+    $("outfitUploadStatus").textContent = `Equipped ${added.name}. Adjust Scale/Height/Depth below if needed.`;
+    renderCustomOutfits();
+    renderWardrobe();
+  } catch (err) {
+    $("outfitUploadStatus").textContent = err?.message || "Could not load outfit file.";
+  } finally {
+    e.target.value = "";
+  }
 };
 
 // Animations grid
@@ -477,7 +785,7 @@ $("stopCustomAnimBtn").onclick = () => { stage.stopCustomAnimation(); $("stopCus
 $("settingName").value = state.settings.name;
 $("settingPreset").value = state.settings.preset;
 $("settingTtsVoice").value = state.settings.ttsVoice;
-$("settingWakeWord").value = state.settings.wakeWord || "hello";
+$("settingWakeWord").value = state.settings.wakeWord || "Kasey";
 $("settingContext").value = state.settings.contextNotes || "";
 $("aiTitle").textContent = state.settings.name;
 $("toggleSpeechBtn").textContent = state.settings.speechEnabled ? "🔊" : "🔇";
@@ -486,13 +794,13 @@ $("testVoiceBtn").onclick = () => {
   state.settings.ttsVoice = $("settingTtsVoice").value;
   state.settings.speechEnabled = true;
   $("toggleSpeechBtn").textContent = "🔊";
-  speak("Hey! I'm talking smoothly now without pausing between sentences. How does that sound?", "happy");
+  speak("Hey! I'm Kasey, and I'm ready to talk whenever you say my name.", "happy");
 };
 $("saveSettingsBtn").onclick = () => {
-  state.settings.name = $("settingName").value.trim() || "Biboo";
+  state.settings.name = $("settingName").value.trim() || "Kasey";
   state.settings.preset = $("settingPreset").value;
   state.settings.ttsVoice = $("settingTtsVoice").value;
-  state.settings.wakeWord = $("settingWakeWord").value.trim().toLowerCase() || "hello";
+  state.settings.wakeWord = $("settingWakeWord").value.trim() || "Kasey";
   state.settings.contextNotes = $("settingContext").value.trim();
   save(KEYS.settings, state.settings);
   $("aiTitle").textContent = state.settings.name;
@@ -510,6 +818,8 @@ $("memoryForm").onsubmit = (e) => {
 $("clearMemoryBtn").onclick = () => { state.memories = []; save(KEYS.memories, []); renderMemories(); };
 
 applyBg();
+renderWardrobe();
+renderCustomOutfits();
 renderMessages();
 renderMemories();
 updateWakeUI();
