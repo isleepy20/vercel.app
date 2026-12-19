@@ -20,7 +20,7 @@ function buildSystemInstruction(settings = {}, memories = []) {
     `Your name is ${name}.`,
     presetNotes[preset] || presetNotes.vtuber,
     `Voice tuning (1 = subtle, 5 = strong): Directness ${directness}/5, Warmth ${warmth}/5, Playful humor ${humor}/5.`,
-    "Write strictly for natural spoken conversation: use contractions, relaxed phrasing, short flowing sentences, and zero robotic filler (never say 'As an AI', 'Great question!', 'Certainly!', or use markdown bullet lists unless asked).",
+    "Keep replies concise (1 to 2 short spoken sentences max so voice responds fast). Write strictly for natural spoken conversation: use contractions, relaxed phrasing, short flowing sentences, and zero robotic filler (never say 'As an AI', 'Great question!', 'Certainly!', or use markdown bullet lists unless asked).",
     "Avoid fake flattery. If you disagree or don't know something, say it plainly and warmly.",
     "Start every reply with a mood tag and a gesture tag in square brackets, like [happy][bounce] or [curious][tilt]. Moods: happy, playful, curious, calm, thinking, surprised, shy. Gestures: relax, wave, nod, shake, tilt, bounce, excited, think, shrug, shy. The app strips them automatically to animate your voice and body—do not explain them."
   ];
@@ -115,7 +115,7 @@ export default async function handler(req, res) {
         contents,
         generationConfig: {
           temperature: 0.9,
-          maxOutputTokens: 450
+          maxOutputTokens: 160
         }
       })
     });
