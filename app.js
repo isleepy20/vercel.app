@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v20",
+  settings: "biboo_ai_settings_v22",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v20",
-  savedOutfits: "biboo_saved_outfits_v20"
+  appearance: "biboo_ai_appearance_v22",
+  savedOutfits: "biboo_saved_outfits_v22"
 };
 
 const DEFAULT_SETTINGS = {
@@ -14,6 +14,9 @@ const DEFAULT_SETTINGS = {
   preset: "vtuber",
   speechEnabled: true,
   ttsVoice: "Kore",
+  voiceMode: "auto",
+  kokoroVoice: "af_heart",
+  deviceVoice: "",
   contextNotes: ""
 };
 
@@ -69,24 +72,11 @@ const stage = new VTuberStage($("avatarCanvas"), {
     if (text) $("loaderText").textContent = text;
     if (error) $("uploadStatus").textContent = error;
     else if (label) {
-      const summary = stage.getModelFitSummary?.();
-      const fitNote = summary
-        ? ` · Fit bounds H:${summary.height} Chest:${summary.chestW}×${summary.chestD} Hip:${summary.hipW}×${summary.hipD}`
-        : "";
-      $("uploadStatus").textContent = (isVrm ? `Rigged VRM: ${label}` : `Loaded: ${label}`) + fitNote;
+      $("uploadStatus").textContent = isVrm ? `Rigged VRM: ${label}` : `Loaded: ${label}`;
       Object.entries(state.appearance.parts || {}).forEach(([k, v]) => {
         if (v === false) stage.setPartVisible(k, false);
       });
       stage.setOutfitTint(state.appearance.outfitTint || "#ffffff");
-      // Sync UI sliders if custom outfits were auto-re-fitted to the new model
-      if (state.customOutfits.length > 0) {
-        const refitted = stage.autoFitAllOutfits?.() || [];
-        refitted.forEach((r) => {
-          const item = state.customOutfits.find((x) => x.id === r.id);
-          if (item) Object.assign(item, r);
-        });
-        renderCustomOutfits();
-      }
     }
   }
 });
@@ -116,6 +106,7 @@ function stopAudio() {
   talkTimer = null;
   if (analyserRaf) { cancelAnimationFrame(analyserRaf); analyserRaf = null; }
   try { ttsAudio.pause(); ttsAudio.currentTime = 0; } catch {}
+  if ("speechSynthesis" in window) { try { window.speechSynthesis.cancel(); } catch {} }
   if (activeUrl) { URL.revokeObjectURL(activeUrl); activeUrl = null; }
   state.isSpeaking = false;
   stage.setSpeakingEnergy(0);
@@ -128,12 +119,161 @@ function showCaption(text) {
   $("captionBar").classList.remove("hidden");
 }
 
+function pickBestDeviceFemaleVoice() {
+  if (!("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (!voices.length) return null;
+  if (state.settings.deviceVoice) {
+    const exact = voices.find((v) => v.name === state.settings.deviceVoice);
+    if (exact) return exact;
+  }
+  const score = (v) => {
+    const n = `${v.name} ${v.lang}`.toLowerCase();
+    let s = 0;
+    if (/en[-_]us|en[-_]gb|en/.test(n)) s += 10;
+    if (/natural|neural|online|google|samantha|ava|aria|jenny|kore|sara|emma|olivia|zira|melissa/.test(n)) s += 20;
+    if (/female|woman|girl|samantha|aria|jenny|ava|emma|olivia|zira|victoria|karen|moira|tessa/.test(n)) s += 15;
+    if (/male|david|mark|alex|daniel|fred|george|guy|eric/.test(n)) s -= 25;
+    if (v.localService) s += 4;
+    return s;
+  };
+  return [...voices].sort((a, b) => score(b) - score(a))[0] || voices[0];
+}
+
+function populateDeviceVoices() {
+  const sel = $("settingDeviceVoice");
+  if (!sel || !("speechSynthesis" in window)) return;
+  const voices = (window.speechSynthesis.getVoices() || []).filter((v) => /^en/i.test(v.lang));
+  const current = state.settings.deviceVoice || "";
+  sel.innerHTML = `<option value="">Auto-pick best female voice</option>`;
+  voices.forEach((v) => {
+    const opt = document.createElement("option");
+    opt.value = v.name;
+    opt.textContent = `${v.name} (${v.lang})`;
+    sel.appendChild(opt);
+  });
+  sel.value = current;
+}
+if ("speechSynthesis" in window) {
+  populateDeviceVoices();
+  window.speechSynthesis.onvoiceschanged = populateDeviceVoices;
+}
+
+// Free, open-source Kokoro-82M neural TTS running 100% locally in browser (ZERO quota limits!)
+let kokoroInstance = null;
+let kokoroLoading = null;
+
+async function ensureKokoro() {
+  if (kokoroInstance) return kokoroInstance;
+  if (kokoroLoading) return kokoroLoading;
+  kokoroLoading = (async () => {
+    $("voiceTestStatus").textContent = "Loading Kokoro Neural voice (one-time download)…";
+    showCaption("Loading free Kokoro voice (one-time)…");
+    const { KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js");
+    const device = navigator.gpu ? "webgpu" : "wasm";
+    const dtype = device === "webgpu" ? "fp32" : "q8";
+    kokoroInstance = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype, device });
+    return kokoroInstance;
+  })();
+  try {
+    return await kokoroLoading;
+  } catch (err) {
+    kokoroLoading = null;
+    throw err;
+  }
+}
+
+async function speakKokoro(text, mood = "calm") {
+  try {
+    const tts = await ensureKokoro();
+    const cleaned = String(text || "").replace(/[*_`#>~]/g, "").replace(/\s+/g, " ").trim();
+    if (!cleaned) { stopAudio(); return; }
+    showCaption(cleaned);
+    const voice = state.settings.kokoroVoice || "af_heart";
+    $("voiceTestStatus").textContent = `Generating Kokoro (${voice})…`;
+    const audioObj = await tts.generate(cleaned, { voice });
+    const wavBlob = audioObj.toBlob();
+    if (activeUrl) URL.revokeObjectURL(activeUrl);
+    activeUrl = URL.createObjectURL(wavBlob);
+    ttsAudio.src = activeUrl;
+
+    const tick = () => {
+      if (ttsAudio.paused || ttsAudio.ended) {
+        stage.setSpeakingEnergy(0);
+        return;
+      }
+      stage.setSpeakingEnergy(0.48 + 0.34 * Math.abs(Math.sin(performance.now() * 0.011)));
+      analyserRaf = requestAnimationFrame(tick);
+    };
+    ttsAudio.onplay = () => { analyserRaf = requestAnimationFrame(tick); };
+    ttsAudio.onended = () => stopAudio();
+    ttsAudio.onerror = () => stopAudio();
+    talkTimer = setInterval(() => {
+      if (!state.isSpeaking) return;
+      stage.playGesture(pickTalkGesture(mood), 2.4);
+    }, 3000);
+    $("voiceTestStatus").textContent = `Speaking Kokoro (${voice}) · Free`;
+    await ttsAudio.play();
+  } catch (err) {
+    $("voiceTestStatus").textContent = `Kokoro failed (${err?.message || "network/device"}) — using device voice.`;
+    speakOnDevice(text, mood, "Kokoro fallback");
+  }
+}
+
+function speakOnDevice(text, mood = "calm", reason = "") {
+  if (!("speechSynthesis" in window)) {
+    $("voiceTestStatus").textContent = "On-device voice unavailable in this browser.";
+    state.isSpeaking = false;
+    return;
+  }
+  try {
+    window.speechSynthesis.cancel();
+    const cleaned = String(text || "").replace(/[*_`#>~]/g, "").replace(/\s+/g, " ").trim();
+    const u = new SpeechSynthesisUtterance(cleaned);
+    const chosen = pickBestDeviceFemaleVoice();
+    if (chosen) u.voice = chosen;
+    u.rate = 1.02;
+    u.pitch = 1.08;
+    state.isSpeaking = true;
+    showCaption(cleaned);
+    $("voiceTestStatus").textContent = reason
+      ? `${reason} · On-device: ${chosen ? chosen.name : "Default"}`
+      : `On-device: ${chosen ? chosen.name : "Default"}`;
+
+    const tick = () => {
+      if (!state.isSpeaking) { stage.setSpeakingEnergy(0); return; }
+      stage.setSpeakingEnergy(0.45 + 0.32 * Math.abs(Math.sin(performance.now() * 0.011)));
+      analyserRaf = requestAnimationFrame(tick);
+    };
+    u.onstart = () => { analyserRaf = requestAnimationFrame(tick); };
+    u.onend = () => stopAudio();
+    u.onerror = () => stopAudio();
+    talkTimer = setInterval(() => {
+      if (!state.isSpeaking) return;
+      stage.playGesture(pickTalkGesture(mood), 2.4);
+    }, 3000);
+    window.speechSynthesis.speak(u);
+  } catch {
+    stopAudio();
+  }
+}
+
 async function speak(text, mood = "calm") {
   if (!state.settings.speechEnabled || !text) return;
   stopAudio();
   state.lastSpokenText = text;
   state.lastMood = mood;
   state.isSpeaking = true;
+
+  const mode = state.settings.voiceMode || "auto";
+  if (mode === "kokoro") {
+    await speakKokoro(text, mood);
+    return;
+  }
+  if (mode === "device") {
+    speakOnDevice(text, mood, "Zero quota");
+    return;
+  }
 
   try {
     showCaption(text);
@@ -144,7 +284,11 @@ async function speak(text, mood = "calm") {
     });
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
-      const msg = errData.error || `Studio voice error (${res.status})`;
+      const msg = errData.error || `Studio voice busy (${res.status})`;
+      if (mode === "auto") {
+        speakOnDevice(text, mood, "Studio busy");
+        return;
+      }
       $("voiceTestStatus").textContent = msg;
       showCaption(msg);
       state.isSpeaking = false;
@@ -181,6 +325,10 @@ async function speak(text, mood = "calm") {
     $("voiceTestStatus").textContent = `Speaking (${state.settings.ttsVoice})`;
     await ttsAudio.play();
   } catch (err) {
+    if ((state.settings.voiceMode || "auto") === "auto") {
+      speakOnDevice(text, mood, "Auto backup");
+      return;
+    }
     $("voiceTestStatus").textContent = err?.name === "NotAllowedError"
       ? "Tap once on the screen so audio can play automatically."
       : "Studio voice failed to play — tap Replay.";
@@ -484,15 +632,11 @@ function renderCustomOutfits() {
       renderWardrobe();
     };
     const fitBtn = document.createElement("button");
-    fitBtn.type = "button"; fitBtn.className = "btn-add"; fitBtn.textContent = "Auto-Fit";
+    fitBtn.type = "button"; fitBtn.className = "btn-add"; fitBtn.textContent = "Fit Waist";
     fitBtn.onclick = () => {
-      const updated = stage.autoFitOutfit ? stage.autoFitOutfit(o.id) : stage.autoFitOutfitToWaist(o.id);
+      const updated = stage.autoFitOutfitToWaist(o.id);
       if (updated) Object.assign(o, updated);
-      const dims = o.fitInfo?.fitDims;
-      const zone = o.fitInfo?.zoneKey || o.slot || "body";
-      $("outfitUploadStatus").textContent = dims
-        ? `Auto-fitted ${o.name} tightly to ${zone} (W ${dims.width} · D ${dims.depth} · H ${dims.height}).`
-        : `Auto-fitted ${o.name} to exact model size.`;
+      $("outfitUploadStatus").textContent = `Auto-fitted ${o.name} to exact waist size.`;
       renderCustomOutfits();
     };
     actions.append(addBtn, remBtn, fitBtn);
@@ -515,18 +659,7 @@ function renderCustomOutfits() {
       mk("Rotate°", "-180", "180", "5", o.rotY || 0, (v) => { o.rotY = v; stage.updateCustomOutfitTransform(o.id, { rotY: v }); })
     );
 
-    const metaInfo = document.createElement("span");
-    metaInfo.className = "helper-copy";
-    if (o.fitInfo?.fitDims) {
-      const d = o.fitInfo.fitDims;
-      const m = o.fitInfo.maxDims;
-      metaInfo.textContent = m
-        ? `Auto-fit (${o.fitInfo.zoneKey}): ${d.width}×${d.depth}×${d.height} (max ${m.width}×${m.depth})`
-        : `Auto-fit (${o.fitInfo.zoneKey}): ${d.width}×${d.depth}×${d.height}`;
-    } else {
-      metaInfo.textContent = "Auto-fit ready";
-    }
-    card.append(head, metaInfo, actions, sliders);
+    card.append(head, actions, sliders);
     list.appendChild(card);
   });
 }
@@ -689,10 +822,7 @@ async function handleGarmentUpload(inputEl, slot) {
       state.appearance.parts = { ...(state.appearance.parts || {}), shorts: false };
       save(KEYS.appearance, state.appearance);
     }
-    const d = added.fitInfo?.fitDims;
-    $("outfitUploadStatus").textContent = d
-      ? `Equipped ${added.name} · auto-fitted to ${added.fitInfo.zoneKey} (W ${d.width} · D ${d.depth} · H ${d.height}).`
-      : `Equipped ${added.name}.`;
+    $("outfitUploadStatus").textContent = `Equipped ${added.name}.`;
     renderCustomOutfits();
     renderWardrobe();
   } catch (err) {
@@ -786,12 +916,21 @@ $("settingPhysicsEnabled").onchange = (e) => {
 // Voice & settings
 $("settingName").value = state.settings.name;
 $("settingPreset").value = state.settings.preset;
+$("settingVoiceMode").value = state.settings.voiceMode || "auto";
+$("settingKokoroVoice").value = state.settings.kokoroVoice || "af_heart";
+$("settingDeviceVoice").value = state.settings.deviceVoice || "";
 $("settingTtsVoice").value = state.settings.ttsVoice;
 $("settingContext").value = state.settings.contextNotes || "";
 $("aiTitle").textContent = state.settings.name;
 $("toggleSpeechBtn").textContent = state.settings.speechEnabled ? "🔊" : "🔇";
 
 $("testVoiceBtn").onclick = () => {
+  state.settings.voiceMode = $("settingVoiceMode").value;
+  state.settings.kokoroVoice = $("settingKokoroVoice").value;
+  state.settings.kokoroVoice = $("settingKokoroVoice").value;
+  state.settings.deviceVoice = $("settingDeviceVoice").value;
+  state.settings.voiceMode = $("settingVoiceMode").value;
+  state.settings.deviceVoice = $("settingDeviceVoice").value;
   state.settings.ttsVoice = $("settingTtsVoice").value;
   state.settings.speechEnabled = true;
   $("toggleSpeechBtn").textContent = "🔊";

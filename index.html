@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Kasey v20 — 3D VTuber AI</title>
+  <title>Kasey v22 — 3D VTuber AI</title>
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -44,7 +44,7 @@
         <div class="identity-pill glass">
           <span class="status-dot" id="statusDot"></span>
           <span class="brand-name" id="aiTitle">Kasey</span>
-          <span class="ver-tag">v20</span>
+          <span class="ver-tag">v22</span>
           <span class="mic-badge hidden" id="micAllowedBadge">Mic On</span>
         </div>
 
@@ -222,6 +222,32 @@
           <span id="micStatusText">Waiting for mic permission</span>
         </div>
         <button type="button" class="btn-secondary" id="reopenMicPromptBtn">Request Mic Permission</button>
+        <label class="field">
+          <span>Voice Mode</span>
+          <select id="settingVoiceMode">
+            <option value="kokoro">Kokoro Neural (Free · No Quota)</option>
+            <option value="auto">Auto (Studio + On-Device if busy)</option>
+            <option value="device">On-Device Browser (Instant · No Download)</option>
+            <option value="studio">Studio Only (Gemini TTS)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Kokoro Voice (Free · Local)</span>
+          <select id="settingKokoroVoice">
+            <option value="af_heart">Heart — Warm &amp; natural (Top pick)</option>
+            <option value="af_bella">Bella — Soft &amp; sweet</option>
+            <option value="af_sarah">Sarah — Clear &amp; friendly</option>
+            <option value="af_nicole">Nicole — Gentle &amp; calm</option>
+            <option value="af_sky">Sky — Light &amp; bright</option>
+            <option value="bf_emma">Emma — Smooth British</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>On-Device Voice (Zero Quota)</span>
+          <select id="settingDeviceVoice">
+            <option value="">Auto-pick best female voice</option>
+          </select>
+        </label>
         <label class="field">
           <span>Studio Voice</span>
           <select id="settingTtsVoice">
