@@ -1,18 +1,20 @@
-// Dedicated background Web Worker for Kokoro-82M neural TTS.
-// Runs download, WASM compile, and speech synthesis OFF the main thread so the UI never freezes!
+// Worker 1: Dedicated serialized Kokoro-82M synthesis worker.
+// Runs strictly ONE ONNX inference at a time to eliminate mobile RAM/WASM crashes.
 
 let tts = null;
-let loading = false;
+let loadPromise = null;
+let activeId = null;
+let busy = false;
+let latestJob = null;
 
-async function loadModel() {
+async function ensureLoaded() {
   if (tts) {
     self.postMessage({ type: "ready" });
-    return;
+    return tts;
   }
-  if (loading) return;
-  loading = true;
+  if (loadPromise) return loadPromise;
 
-  try {
+  loadPromise = (async () => {
     self.postMessage({ type: "progress", text: "Loading Kokoro runtime…" });
     let mod;
     try {
@@ -33,32 +35,60 @@ async function loadModel() {
         }
       }
     });
-
     self.postMessage({ type: "ready" });
+    return tts;
+  })();
+
+  try {
+    return await loadPromise;
   } catch (err) {
-    self.postMessage({ type: "error", error: err?.message || "Failed to load Kokoro model." });
+    loadPromise = null;
+    throw err;
+  }
+}
+
+async function processQueue() {
+  if (busy || !latestJob) return;
+  busy = true;
+  const job = latestJob;
+  latestJob = null;
+  activeId = job.id;
+
+  try {
+    const engine = await ensureLoaded();
+    // If user already picked a newer voice/text while loading, skip stale job!
+    if (latestJob) return;
+    const result = await engine.generate(job.text, { voice: job.voice || "af_heart" });
+    const samples = result.audio instanceof Float32Array ? result.audio : new Float32Array(result.audio);
+    const sampleRate = result.sampling_rate || 24000;
+    self.postMessage({ type: "pcm", id: job.id, voice: job.voice, samples, sampleRate }, [samples.buffer]);
+  } catch (err) {
+    self.postMessage({ type: "error", id: job.id, error: err?.message || "Kokoro synthesis error." });
   } finally {
-    loading = false;
+    activeId = null;
+    busy = false;
+    if (latestJob) setTimeout(processQueue, 16);
   }
 }
 
 self.onmessage = async (event) => {
   const msg = event.data || {};
   if (msg.type === "load") {
-    await loadModel();
+    try { await ensureLoaded(); } catch (err) {
+      self.postMessage({ type: "error", error: err?.message || "Failed to load Kokoro." });
+    }
+    return;
+  }
+  if (msg.type === "cancel") {
+    latestJob = null;
     return;
   }
   if (msg.type === "generate") {
-    try {
-      if (!tts) await loadModel();
-      if (!tts) throw new Error("Kokoro model is not loaded yet.");
-      const { id, text, voice } = msg;
-      const result = await tts.generate(text, { voice: voice || "af_heart" });
-      const samples = result.audio instanceof Float32Array ? result.audio : new Float32Array(result.audio);
-      const sampleRate = result.sampling_rate || 24000;
-      self.postMessage({ type: "audio", id, samples, sampleRate }, [samples.buffer]);
-    } catch (err) {
-      self.postMessage({ type: "error", id: msg.id, error: err?.message || "Kokoro synthesis failed." });
+    // Replace any queued stale job with only the newest request (never runs 2 ONNX calls concurrently!)
+    if (latestJob) {
+      self.postMessage({ type: "cancelled", id: latestJob.id });
     }
+    latestJob = { id: msg.id, text: msg.text, voice: msg.voice };
+    processQueue();
   }
 };
