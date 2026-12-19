@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v29",
+  settings: "biboo_ai_settings_v30",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v29",
-  savedOutfits: "biboo_saved_outfits_v29"
+  appearance: "biboo_ai_appearance_v30",
+  savedOutfits: "biboo_saved_outfits_v30"
 };
 
 const DEFAULT_SETTINGS = {
@@ -173,6 +173,8 @@ let speakSessionId = 0;
 const kokoroPending = new Map();
 const wavPending = new Map();
 const wavCache = new Map();
+let lastWavBlob = null;
+let lastWavLabel = "";
 
 function getAudioWorker() {
   if (audioWorker) return audioWorker;
@@ -211,8 +213,10 @@ function getKokoroWorker() {
       if (btn) btn.textContent = d.text;
     } else if (d.type === "ready") {
       kokoroReady = true;
-      if (btn) { btn.disabled = false; btn.textContent = "Kokoro Fallback Ready ✓"; }
-      $("voiceTestStatus").textContent = "Kokoro on-device fallback ready (no quota).";
+      if (btn) { btn.disabled = false; btn.textContent = d.cached ? "Kokoro Ready ✓ (Cached)" : "Kokoro Ready ✓"; }
+      $("voiceTestStatus").textContent = d.cached
+        ? "Kokoro ready (loaded fast from your phone's cache)."
+        : "Kokoro downloaded & ready on device (no quota).";
       const waiter = kokoroPending.get("__load__");
       if (waiter) { kokoroPending.delete("__load__"); waiter.resolve(); }
     } else if (d.type === "cancelled") {
@@ -274,10 +278,14 @@ function cleanSpeechText(text) {
 }
 
 function playSeamlessWav(wavBlob, mood, statusLabel) {
+  lastWavBlob = wavBlob;
+  lastWavLabel = statusLabel;
   return new Promise((resolve) => {
     if (activeUrl) URL.revokeObjectURL(activeUrl);
     activeUrl = URL.createObjectURL(wavBlob);
     ttsAudio.src = activeUrl;
+    ttsAudio.muted = false;
+    ttsAudio.volume = 1.0;
 
     const tick = () => {
       if (ttsAudio.paused || ttsAudio.ended) {
@@ -291,13 +299,25 @@ function playSeamlessWav(wavBlob, mood, statusLabel) {
       $("voiceTestStatus").textContent = statusLabel;
       analyserRaf = requestAnimationFrame(tick);
     };
-    ttsAudio.onended = () => resolve();
-    ttsAudio.onerror = () => resolve();
+    ttsAudio.onended = () => resolve("ended");
+    ttsAudio.onerror = () => {
+      const msg = "Audio playback failed — tap Replay to try again.";
+      $("voiceTestStatus").textContent = msg;
+      showCaption(msg);
+      resolve("error");
+    };
     talkTimer = setInterval(() => {
       if (!state.isSpeaking) return;
       stage.playGesture(pickTalkGesture(mood), 2.4);
     }, 3000);
-    ttsAudio.play().catch(() => resolve());
+    ttsAudio.play().catch((err) => {
+      const msg = err?.name === "NotAllowedError"
+        ? "Tap Replay to hear voice (browser blocked autoplay)."
+        : `Playback error: ${err?.message || "Tap Replay"}`;
+      $("voiceTestStatus").textContent = msg;
+      showCaption(msg);
+      resolve("blocked");
+    });
   });
 }
 
@@ -333,8 +353,13 @@ async function speakKokoroSeamless(text, mood = "calm", reason = "") {
     const label = reason
       ? `${reason} · Kokoro (${voice}) · Free`
       : `Speaking Kokoro (${voice}) · Free`;
-    await playSeamlessWav(blob, mood, label);
-    if (mySession === speakSessionId) stopAudio();
+    const outcome = await playSeamlessWav(blob, mood, label);
+    if (mySession === speakSessionId && outcome === "ended") stopAudio();
+    else if (mySession === speakSessionId) {
+      clearInterval(talkTimer); talkTimer = null;
+      state.isSpeaking = false;
+      stage.setSpeakingEnergy(0);
+    }
   } catch (err) {
     if (err?.message === "Cancelled" || mySession !== speakSessionId) return;
     const msg = `Kokoro fallback error: ${err?.message || "Could not generate audio"}`;
@@ -702,6 +727,7 @@ async function checkStatus() {
 }
 
 async function sendMessage(raw) {
+  unlockAudioElement();
   const text = raw.trim();
   if (!text || state.busy) return;
   state.busy = true;
@@ -768,7 +794,18 @@ $("toggleSpeechBtn").onclick = () => {
   if (!state.settings.speechEnabled) stopAudio();
 };
 $("toggleChatBtn").onclick = () => { $("chatPanel").classList.toggle("hidden"); window.dispatchEvent(new Event("resize")); };
-$("replayLastBtn").onclick = () => { if (state.lastSpokenText) speak(state.lastSpokenText, state.lastMood); };
+$("replayLastBtn").onclick = () => {
+  unlockAudioElement();
+  if (lastWavBlob) {
+    state.isSpeaking = true;
+    showCaption(state.lastSpokenText || "Replaying…");
+    playSeamlessWav(lastWavBlob, state.lastMood, lastWavLabel || "Replaying voice").then((o) => {
+      if (o === "ended") stopAudio();
+    });
+  } else if (state.lastSpokenText) {
+    speak(state.lastSpokenText, state.lastMood);
+  }
+};
 $("clearChatBtn").onclick = () => { stopAudio(); state.messages = []; save(KEYS.messages, []); renderMessages(); };
 
 $("openStudioBtn").onclick = () => { $("backdrop").classList.remove("hidden"); $("studioDrawer").classList.remove("hidden"); stage.setPaused(true); };
@@ -938,6 +975,7 @@ $("downloadKokoroBtn").onclick = async () => {
 };
 
 $("testVoiceBtn").onclick = () => {
+  unlockAudioElement();
   state.settings.voiceMode = $("settingVoiceMode").value;
   state.settings.kokoroVoice = $("settingKokoroVoice").value;
   state.settings.deviceVoice = $("settingDeviceVoice").value;

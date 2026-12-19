@@ -26,17 +26,22 @@ async function ensureLoaded() {
     const { KokoroTTS } = mod;
     if (!KokoroTTS) throw new Error("KokoroTTS export missing.");
 
+    let sawNetworkBytes = false;
+    const t0 = Date.now();
     tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
       dtype: "q4",
       device: "wasm",
       progress_callback: (p) => {
         if (p && p.status === "progress" && p.total > 0) {
+          sawNetworkBytes = true;
           const pct = Math.min(99, Math.round((p.loaded / p.total) * 100));
           self.postMessage({ type: "progress", pct, text: `Downloading Kokoro: ${pct}%` });
         }
       }
     });
-    self.postMessage({ type: "ready" });
+    const elapsedMs = Date.now() - t0;
+    const cached = !sawNetworkBytes || elapsedMs < 2500;
+    self.postMessage({ type: "ready", cached });
     return tts;
   })();
 
@@ -64,9 +69,18 @@ async function processQueue() {
       self.postMessage({ type: "cancelled", id: job.id });
       return;
     }
-    const samples = result.audio instanceof Float32Array ? result.audio : new Float32Array(result.audio);
+    const raw = result?.audio;
+    if (!raw || !raw.length) throw new Error("Kokoro returned empty audio.");
+    // Clean standalone Float32Array copy so byteOffset is always 0 when encoded to WAV
+    const samples = Float32Array.from(raw);
+    let maxAmp = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const a = Math.abs(samples[i]);
+      if (a > maxAmp) maxAmp = a;
+    }
+    if (maxAmp < 0.0005) throw new Error("Kokoro returned silent audio.");
     const sampleRate = result.sampling_rate || 24000;
-    self.postMessage({ type: "pcm", id: job.id, voice: job.voice, samples, sampleRate }, [samples.buffer]);
+    self.postMessage({ type: "pcm", id: job.id, voice: job.voice, samples, sampleRate, duration: samples.length / sampleRate }, [samples.buffer]);
   } catch (err) {
     self.postMessage({ type: "error", id: job.id, error: err?.message || "Kokoro synthesis error." });
   } finally {
