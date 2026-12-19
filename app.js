@@ -3,10 +3,10 @@ import { detectGestureFromText, gestureFromMood, pickTalkGesture } from "./anima
 
 const KEYS = {
   messages: "candid_ai_messages_v1",
-  settings: "biboo_ai_settings_v23",
+  settings: "biboo_ai_settings_v24",
   memories: "candid_ai_memories_v1",
-  appearance: "biboo_ai_appearance_v23",
-  savedOutfits: "biboo_saved_outfits_v23"
+  appearance: "biboo_ai_appearance_v24",
+  savedOutfits: "biboo_saved_outfits_v24"
 };
 
 const DEFAULT_SETTINGS = {
@@ -160,68 +160,114 @@ if ("speechSynthesis" in window) {
   window.speechSynthesis.onvoiceschanged = populateDeviceVoices;
 }
 
-// Free, open-source Kokoro-82M neural TTS running 100% locally in browser (ZERO quota limits!)
-let kokoroInstance = null;
-let kokoroLoading = null;
+// Free, open-source Kokoro-82M running in a background Web Worker (NEVER freezes the website!)
+let kokoroWorker = null;
+let kokoroReady = false;
+let kokoroReqId = 0;
+const kokoroPending = new Map();
 
-async function ensureKokoro() {
-  if (kokoroInstance) return kokoroInstance;
-  if (kokoroLoading) return kokoroLoading;
-  kokoroLoading = (async () => {
+function float32ToWavBlob(samples, sampleRate = 24000) {
+  const numSamples = samples.length;
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+  const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, numSamples * 2, true);
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    offset += 2;
+  }
+  return new Blob([view], { type: "audio/wav" });
+}
+
+function getKokoroWorker() {
+  if (kokoroWorker) return kokoroWorker;
+  kokoroWorker = new Worker("./kokoro-worker.js", { type: "module" });
+  kokoroWorker.onmessage = (e) => {
+    const d = e.data || {};
     const btn = $("downloadKokoroBtn");
-    if (btn) { btn.disabled = true; btn.textContent = "Downloading Kokoro…"; }
-    $("voiceTestStatus").textContent = "Starting Kokoro-82M download (~90 MB, one-time)…";
-    showCaption("Downloading Kokoro voice (~90 MB)…");
-
-    // Load kokoro-js cleanly via jsDelivr ESM bundle (with fallback to esm.sh)
-    let mod;
-    try {
-      mod = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm");
-    } catch {
-      mod = await import("https://esm.sh/kokoro-js@1.2.1?bundle");
-    }
-    const { KokoroTTS } = mod;
-    if (!KokoroTTS) throw new Error("KokoroTTS export not found.");
-
-    kokoroInstance = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
-      dtype: "q8",
-      device: "wasm",
-      progress_callback: (p) => {
-        if (p && p.status === "progress" && p.total > 0) {
-          const pct = Math.min(99, Math.round((p.loaded / p.total) * 100));
-          const label = `Downloading Kokoro: ${pct}%`;
-          $("voiceTestStatus").textContent = label;
-          showCaption(label);
-          if (btn) btn.textContent = label;
-        }
+    if (d.type === "progress") {
+      $("voiceTestStatus").textContent = d.text;
+      showCaption(d.text);
+      if (btn) btn.textContent = d.text;
+    } else if (d.type === "ready") {
+      kokoroReady = true;
+      if (btn) { btn.disabled = false; btn.textContent = "Kokoro Ready ✓"; }
+      $("voiceTestStatus").textContent = "Kokoro-82M ready (background worker · zero quota)!";
+      if (!state.isSpeaking) $("captionBar").classList.add("hidden");
+      const waiter = kokoroPending.get("__load__");
+      if (waiter) { kokoroPending.delete("__load__"); waiter.resolve(); }
+    } else if (d.type === "audio") {
+      const waiter = kokoroPending.get(d.id);
+      if (waiter) { kokoroPending.delete(d.id); waiter.resolve(float32ToWavBlob(d.samples, d.sampleRate)); }
+    } else if (d.type === "error") {
+      if (btn) { btn.disabled = false; btn.textContent = "Retry Kokoro Download"; }
+      const msg = `Kokoro error: ${d.error}`;
+      $("voiceTestStatus").textContent = msg;
+      showCaption(msg);
+      if (d.id && kokoroPending.has(d.id)) {
+        const w = kokoroPending.get(d.id);
+        kokoroPending.delete(d.id);
+        w.reject(new Error(d.error));
       }
-    });
-    if (btn) { btn.disabled = false; btn.textContent = "Kokoro Ready ✓"; }
-    $("voiceTestStatus").textContent = "Kokoro-82M ready! Zero quota limits.";
-    $("captionBar").classList.add("hidden");
-    return kokoroInstance;
-  })();
-  try {
-    return await kokoroLoading;
-  } catch (err) {
-    kokoroLoading = null;
+      if (kokoroPending.has("__load__")) {
+        const w = kokoroPending.get("__load__");
+        kokoroPending.delete("__load__");
+        w.reject(new Error(d.error));
+      }
+    }
+  };
+  kokoroWorker.onerror = (err) => {
     const btn = $("downloadKokoroBtn");
     if (btn) { btn.disabled = false; btn.textContent = "Retry Kokoro Download"; }
-    throw err;
-  }
+    const msg = `Worker error: ${err?.message || "Could not start kokoro-worker.js"}`;
+    $("voiceTestStatus").textContent = msg;
+    showCaption(msg);
+  };
+  return kokoroWorker;
+}
+
+function ensureKokoro() {
+  if (kokoroReady) return Promise.resolve();
+  const btn = $("downloadKokoroBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "Downloading in background…"; }
+  $("voiceTestStatus").textContent = "Downloading Kokoro in background (UI stays smooth)…";
+  const w = getKokoroWorker();
+  return new Promise((resolve, reject) => {
+    kokoroPending.set("__load__", { resolve, reject });
+    w.postMessage({ type: "load" });
+  });
 }
 
 async function speakKokoro(text, mood = "calm") {
   pauseMicForSpeech();
   try {
-    const tts = await ensureKokoro();
+    await ensureKokoro();
     const cleaned = String(text || "").replace(/[*_`#>~]/g, "").replace(/\s+/g, " ").trim();
     if (!cleaned) { stopAudio(); return; }
     showCaption(cleaned);
     const voice = state.settings.kokoroVoice || "af_heart";
-    $("voiceTestStatus").textContent = `Generating Kokoro (${voice})…`;
-    const audioObj = await tts.generate(cleaned, { voice });
-    const wavBlob = audioObj.toBlob();
+    $("voiceTestStatus").textContent = `Synthesizing (${voice}) in background…`;
+
+    const id = ++kokoroReqId;
+    const wavBlob = await new Promise((resolve, reject) => {
+      kokoroPending.set(id, { resolve, reject });
+      getKokoroWorker().postMessage({ type: "generate", id, text: cleaned, voice });
+    });
+
     if (activeUrl) URL.revokeObjectURL(activeUrl);
     activeUrl = URL.createObjectURL(wavBlob);
     ttsAudio.src = activeUrl;
@@ -244,7 +290,6 @@ async function speakKokoro(text, mood = "calm") {
     $("voiceTestStatus").textContent = `Speaking Kokoro (${voice}) · Free`;
     await ttsAudio.play();
   } catch (err) {
-    // Do NOT silently swap to robotic phone voice — show the exact reason!
     const msg = `Kokoro error: ${err?.message || "Could not load model"}`;
     $("voiceTestStatus").textContent = msg;
     showCaption(msg);
