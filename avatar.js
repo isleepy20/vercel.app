@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { AnimationController } from "./animations.js";
 
 const DEFAULT_MODEL_URL = "./models/KosekiBijou_SleepSuit_sk3fb.glb";
 
@@ -37,6 +38,7 @@ export class VTuberStage {
     this.speakingEnergy = 0;
     this.smoothEnergy = 0;
     this.mood = "calm";
+    this.animator = new AnimationController();
     this.blinkTimer = 2.8;
     this.blinkAmount = 0;
     this.clock = new THREE.Clock();
@@ -319,6 +321,11 @@ export class VTuberStage {
 
   setMood(mood) {
     this.mood = mood || "calm";
+    this.animator.setMood(this.mood);
+  }
+
+  playGesture(gestureId, durationSec = 2.6) {
+    this.animator.trigger(gestureId, durationSec);
   }
 
   setSpeakingEnergy(level) {
@@ -378,39 +385,14 @@ export class VTuberStage {
       this.particles.position.y = Math.sin(t * 0.5) * 0.08;
     }
 
-    // Mood-aware expressive choreography
-    if (this.modelGroup && this.motionEnabled) {
-      const talk = this.smoothEnergy * m.talkBoost;
-      const bob = Math.sin(t * 1.75 * m.speed) * m.bob + talk * 0.032;
-      const yaw = Math.sin(t * 0.55 * m.speed) * m.sway + Math.sin(t * 3.8) * talk * 0.04;
-      const tilt = Math.sin(t * 0.9 * m.speed) * m.tilt + Math.sin(t * 6.5) * talk * 0.02;
+    // Delegate movement & gesture choreography to animations.js
+    this.animator.update(dt, t, this.smoothEnergy, {
+      modelGroup: this.modelGroup,
+      vrm: this.vrm,
+      motionEnabled: this.motionEnabled
+    });
 
-      this.modelGroup.position.y = bob;
-      this.modelGroup.rotation.y = THREE.MathUtils.lerp(this.modelGroup.rotation.y, yaw, Math.min(1, dt * 5));
-      this.modelGroup.rotation.z = THREE.MathUtils.lerp(this.modelGroup.rotation.z, tilt, Math.min(1, dt * 5));
-    }
-
-    // Full skeletal + mouth lip-sync + SpringBone hair collision when a rigged .VRM is loaded
     if (this.vrm) {
-      if (this.vrm.humanoid && this.motionEnabled) {
-        const head = this.vrm.humanoid.getNormalizedBoneNode("head");
-        const spine = this.vrm.humanoid.getNormalizedBoneNode("spine");
-        const leftArm = this.vrm.humanoid.getNormalizedBoneNode("leftUpperArm");
-        const rightArm = this.vrm.humanoid.getNormalizedBoneNode("rightUpperArm");
-        if (head) {
-          head.rotation.x = Math.sin(t * 6.2) * this.smoothEnergy * 0.065;
-          head.rotation.y = Math.sin(t * 0.7 * m.speed) * m.sway * 1.8;
-          head.rotation.z = Math.sin(t * 0.9 * m.speed) * m.tilt * 1.8;
-        }
-        if (spine) {
-          spine.rotation.x = Math.sin(t * 1.6) * 0.018;
-        }
-        if (leftArm && rightArm) {
-          const gesture = this.smoothEnergy * 0.14;
-          leftArm.rotation.z = -1.18 + Math.sin(t * 2.4) * gesture;
-          rightArm.rotation.z = 1.18 - Math.sin(t * 2.4 + 0.6) * gesture;
-        }
-      }
 
       if (this.vrm.expressionManager) {
         this.blinkTimer -= dt;

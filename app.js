@@ -1,4 +1,5 @@
 import { VTuberStage } from "./avatar.js";
+import { GESTURE_LIST, detectGestureFromText, gestureFromMood } from "./animations.js";
 
 const STORAGE_KEYS = {
   messages: "candid_ai_messages_v1",
@@ -381,6 +382,8 @@ async function sendMessage(rawText) {
   el.sendBtn.disabled = true;
   el.chatInput.value = "";
   autoResize();
+  const userGesture = detectGestureFromText(text);
+  if (userGesture) stage.playGesture(userGesture, 2.4);
   setMood("thinking");
 
   state.messages.push({ role: "user", content: text });
@@ -415,8 +418,11 @@ async function sendMessage(rawText) {
       setMood("surprised");
     } else {
       state.messages[typingIdx] = { role: "assistant", content: data.reply };
-      setMood(data.mood || "happy");
-      speakWithStudioTTS(data.reply, data.mood || "calm");
+      const mood = data.mood || "happy";
+      const gesture = data.gesture || gestureFromMood(mood);
+      setMood(mood);
+      stage.playGesture(gesture, 3.0);
+      speakWithStudioTTS(data.reply, mood);
     }
   } catch {
     state.messages[typingIdx] = {
@@ -606,3 +612,16 @@ checkStatus();
     saveJson(STORAGE_KEYS.appearance, state.appearance);
   });
 });
+
+
+const gestureGrid = document.getElementById("gestureGrid");
+if (gestureGrid) {
+  GESTURE_LIST.forEach((g) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "style-chip";
+    btn.textContent = g.label;
+    btn.addEventListener("click", () => stage.playGesture(g.id, 2.8));
+    gestureGrid.appendChild(btn);
+  });
+}
